@@ -105,13 +105,35 @@ object ChatRepo {
         settings = SettingsStore(appContext)
         history = ChatStore(appContext.filesDir)
         _state.update { it.copy(messages = history.load()) }
-        if (settings.configured) rebuildApi()
+        if (settings.configured) {
+            rebuildApi()
+            recoverPendingAfterRestart()
+        }
     }
 
     private fun rebuildApi() {
         api = ApiClient(settings.baseUrl, settings.token.value)
         _state.update { it.copy(connection = ConnectionState.CONNECTING, error = null) }
         startStream()
+    }
+
+    /**
+     * A send in flight when the process died (Doze kill, swipe-away) leaves
+     * an unanswered user message as the last history entry. The server-side
+     * worker keeps running past the request, so poll the pending slot briefly
+     * on restart to recover a reply that landed meanwhile.
+     */
+    private fun recoverPendingAfterRestart() {
+        if (_state.value.messages.lastOrNull()?.role != "user") return
+        _state.update { it.copy(sending = true) }
+        scope.launch {
+            val recovered = pollUntilSettled(timeoutMs = 3 * 60_000L, intervalMs = 5_000L)
+            if (recovered != null) {
+                deliverReply(recovered)
+            } else {
+                _state.update { it.copy(sending = false) }
+            }
+        }
     }
 
     /** Persist new settings and (re)connect. */
@@ -167,7 +189,12 @@ object ChatRepo {
                     return
                 }
                 ApiClient.SendOutcome.Poll -> {
-                    pollUntilSettled()?.let { deliverReply(it) }
+                    val reply = pollUntilSettled()
+                    if (reply == null) {
+                        failSend("No reply within the wait window — the reply may still land in the main chat")
+                    } else {
+                        deliverReply(reply)
+                    }
                     return
                 }
                 ApiClient.SendOutcome.Busy -> {
