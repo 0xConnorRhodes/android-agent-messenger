@@ -33,12 +33,14 @@ class SettingsStore(context: Context, private val cipher: SecretCipher = Keystor
 
     fun save(serverUrl: String, token: String) {
         val url = serverUrl.trim().trimEnd('/')
+        // A blank token field means "keep the stored one" (URL-only edits).
+        val toStore = token.ifBlank { _token.value }
         prefs.edit {
             putString(KEY_SERVER_URL, url)
-            putString(KEY_TOKEN, if (token.isBlank()) "" else cipher.encrypt(token.trim()))
+            putString(KEY_TOKEN, if (toStore.isBlank()) "" else cipher.encrypt(toStore))
         }
         _serverUrl.value = url
-        _token.value = token.trim()
+        _token.value = toStore
     }
 
     private fun loadServerUrl(): String =

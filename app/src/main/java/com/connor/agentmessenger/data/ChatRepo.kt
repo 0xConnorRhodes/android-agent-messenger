@@ -58,7 +58,12 @@ object ChatRepo {
     private lateinit var appContext: Context
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private lateinit var settings: SettingsStore
+
+    /** The one settings store; the ViewModel reads it from here too, so a
+     *  save is visible to the send/poll engine immediately. */
+    lateinit var settings: SettingsStore
+        private set
+
     private lateinit var history: ChatStore
 
     private val _state = MutableStateFlow(ChatState())
@@ -242,7 +247,9 @@ object ChatRepo {
             var backoff = 2_000L
             while (kotlinx.coroutines.currentCoroutineContext().isActive) {
                 val client = api ?: break
-                when (val started = client.stream(::onStreamEvent)) {
+                when (val started = client.stream(::onStreamEvent, onOpen = {
+                    _state.update { it.copy(connection = ConnectionState.CONNECTED) }
+                })) {
                     is ApiClient.StreamStart.Ok -> {
                         backoff = 2_000L
                         // Stream ended (EOF / drop) — reconnect after a pause.

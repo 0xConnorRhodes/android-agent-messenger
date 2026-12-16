@@ -12,7 +12,6 @@ import com.connor.agentmessenger.data.ChatState
 import com.connor.agentmessenger.data.DownloadState
 import com.connor.agentmessenger.data.RecordingState
 import com.connor.agentmessenger.data.RecordingService
-import com.connor.agentmessenger.data.SettingsStore
 import com.connor.agentmessenger.data.StagedAttachment
 import com.connor.agentmessenger.data.UploadPart
 import com.connor.agentmessenger.data.VoiceState
@@ -34,7 +33,11 @@ import java.io.File
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private val recorder = com.connor.agentmessenger.data.AudioRecorder(app)
-    val settings = SettingsStore(app)
+
+    /** The shared store — ChatRepo owns it so saves are visible to the
+     *  send engine (two stores over one prefs file desync their flows). */
+    val settings: com.connor.agentmessenger.data.SettingsStore
+        get() = ChatRepo.settings
 
     private val _voice = MutableStateFlow(VoiceState())
     val voice: StateFlow<VoiceState> = _voice.asStateFlow()

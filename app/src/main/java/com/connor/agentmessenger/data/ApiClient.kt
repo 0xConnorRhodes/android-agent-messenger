@@ -197,7 +197,10 @@ class ApiClient(
      * reconnect). Returns [StreamStart.Unavailable] immediately when the
      * server does not answer 200.
      */
-    suspend fun stream(onEvent: (StreamEvent) -> Unit): StreamStart =
+    suspend fun stream(
+        onEvent: (StreamEvent) -> Unit,
+        onOpen: () -> Unit = {},
+    ): StreamStart =
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url("$baseUrl/api/stream")
@@ -214,6 +217,7 @@ class ApiClient(
                 runCatching { resp.close() }
                 return@withContext StreamStart.Unavailable(code)
             }
+            onOpen()
             try {
                 val source = requireNotNull(resp.body).source()
                 var eventName = "message"

@@ -37,7 +37,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.connor.agentmessenger.data.ChatRepo
+
 import kotlinx.coroutines.launch
 
 /**
@@ -136,11 +136,10 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             }
-            savedNote?.let {}
             if (savedNote) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Saved. Connected to ${ChatRepo.CONTACT_NAME}.",
+                    "Saved — see the connection status on the chat screen.",
                     color = MaterialTheme.colorScheme.tertiary,
                     style = MaterialTheme.typography.labelMedium,
                 )
