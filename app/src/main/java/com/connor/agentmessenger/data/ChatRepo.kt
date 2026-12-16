@@ -82,6 +82,14 @@ object ChatRepo {
             size > 64
     }
 
+    /** Texts we sent (trimmed) -> epochMillis. The endpoint suppresses
+     *  echoes of its own sends by exact text match; a trimmed/persisted
+     *  display_text variant can slip through, so the app double-guards. */
+    private val recentSends = object : LinkedHashMap<String, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) =
+            size > 64
+    }
+
     /** Stream message ids already applied (reconnects replay nothing, but the
      *  send response and the stream can both carry the same reply). */
     private val seenStreamIds = object : LinkedHashMap<String, Boolean>() {
@@ -140,10 +148,12 @@ object ChatRepo {
             return
         }
         AppVisibility.clearBackgrounded()
-        appendMessage(ChatMessage(uuid(), "user", text, System.currentTimeMillis()))
+        val trimmed = text.trim()
+        synchronized(recentSends) { recentSends[trimmed] = System.currentTimeMillis() }
+        appendMessage(ChatMessage(uuid(), "user", trimmed, System.currentTimeMillis()))
         _state.update { it.copy(sending = true, error = null) }
         sendJob?.cancel()
-        sendJob = scope.launch { runSend(text, attachmentId) }
+        sendJob = scope.launch { runSend(trimmed, attachmentId) }
     }
 
     private suspend fun runSend(text: String, attachmentId: String?) {
@@ -230,13 +240,13 @@ object ChatRepo {
         _state.update { it.copy(sending = false, error = message) }
     }
 
-    private fun isDuplicate(text: String): Boolean {
+    private fun isDuplicate(text: String): Boolean = synchronized(recentReplies) {
         val last = recentReplies[text] ?: return false
-        return System.currentTimeMillis() - last < DEDUPE_WINDOW_MS
+        System.currentTimeMillis() - last < DEDUPE_WINDOW_MS
     }
 
     private fun rememberReply(text: String) {
-        recentReplies[text] = System.currentTimeMillis()
+        synchronized(recentReplies) { recentReplies[text] = System.currentTimeMillis() }
     }
 
     // -- stream ----------------------------------------------------------------
@@ -294,8 +304,15 @@ object ChatRepo {
         when (event.role) {
             "user" -> {
                 // A message sent from another surface (phone, watch relay).
-                // The endpoint suppresses OUR echoes, so this is genuinely
-                // not ours — show it.
+                // The endpoint suppresses OUR echoes, but a text-variant
+                // echo can slip through its exact match — drop anything
+                // that equals one of our own recent sends.
+                val ours = synchronized(recentSends) {
+                    val last = recentSends[event.text.trim()]
+                    last != null &&
+                        System.currentTimeMillis() - last < DEDUPE_WINDOW_MS
+                }
+                if (ours) return
                 if (event.text.isNotBlank()) {
                     appendMessage(ChatMessage(uuid(), "user", event.text, System.currentTimeMillis()))
                 }
