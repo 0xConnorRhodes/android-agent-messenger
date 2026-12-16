@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#1B1B1F</color>
+    <!-- Window backgrounds shown before Compose draws / during config changes.
+         Compose's AgentMessengerTheme owns all actual chrome colours; these
+         just stop the screen flashing the wrong colour when toggling mode. -->
+    <color name="messenger_window_light">#FFF7F7F8</color>
+    <color name="messenger_window_dark">#FF0E0E11</color>
+</resources>

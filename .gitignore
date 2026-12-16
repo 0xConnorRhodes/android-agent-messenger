@@ -1,0 +1,38 @@
+# Build outputs
+build/
+app/build/
+.gradle/
+captures/
+.kotlin/
+
+# Machine-local + never tracked (audited by the push gate)
+local.properties
+version.properties
+learnings/
+signing/
+.env
+.env.*
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Media files (never tracked)
+*.mp4
+*.m4a
+*.mp3
+*.mov
+*.mkv
+*.webm
+*.wav
+*.avi
+*.flac
+*.ogg

@@ -1,0 +1,20 @@
+#+title: Agent Messenger changelog
+
+Changes to the Agent Messenger Android app. Newest first.
+
+* Seed: the app UI, backend stripped
+<2026-12-16 Wed>
+
+The repo's first commit: the archived app's UI, UX and resources
+(the Compose screens, the ViewModel states, markdown reply
+rendering, voice recording with the foreground microphone service,
+conversation notifications with inline reply, the quick-voice
+assistant entry point), with the old backend's mechanics stripped:
+the REST client is a throwing stub (the surface the UI compiles
+against), telemetry is a no-op stub (the CouchDB reporter and its
+baked credentials are gone), push registration and the vendored
+on-device STT engine (17 MiB of native libraries) are removed, and
+nothing is baked into the build - the server URL and bearer token
+are Settings entries, the signing keystore comes from the
+machine-local config. The client for the new single-chat API is the
+next change.

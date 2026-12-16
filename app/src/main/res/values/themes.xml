@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light window background so the screen never flashes dark behind the
+         (always-composed) Compose layer in light mode. The Compose
+         AgentMessengerTheme still owns all actual chrome colours. -->
+    <style name="Theme.AgentMessenger" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/messenger_window_light</item>
+    </style>
+</resources>

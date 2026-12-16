@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Wake lock held while recording so the CPU + mic stay serviced even if
+         the screen turns off; without it Android dozes and mutes capture. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Foreground microphone service: lets recording continue with the screen
+         off / app backgrounded on Android 14+. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- API 33+: recording + conversation notifications. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Local voice commands: set timers/alarms via the user's default clock app. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
+    <!-- Package visibility (API 30+): resolve the default clock app for
+         timer/alarm local commands, and list launchable apps for the
+         "open <app>" command and its picker. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SET_TIMER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".AgentMessengerApplication"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.AgentMessenger"
+        tools:targetApi="34">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.AgentMessenger"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Deep link targets for reply notifications: tapping opens the
+                 agent's thread (or channel) directly. singleTask routes a
+                 re-launch through onNewIntent so a warm app also navigates. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="agent-messenger" android:host="agent" />
+                <data android:scheme="agent-messenger" android:host="channel" />
+            </intent-filter>
+        </activity>
+
+        <!-- Foreground service of type microphone. Started while the app is in
+             the foreground (user taps record); holding it grants the process
+             ongoing mic access so capture isn't muted when the screen turns
+             off or the app is backgrounded. -->
+        <service
+            android:name=".data.RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Receives an inline reply typed into a MessagingStyle conversation
+             notification (RemoteInput). Delivered via the notification's own
+             PendingIntent, so it need not be exported. -->
+        <receiver
+            android:name=".notifications.ReplyActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.connor.agentmessenger.action.REPLY" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Voice capture entry point for BOTH the long-press launcher shortcut
+             ("Voice · <Agent>") and the system digital assistant: exported
+             because launcher / system assistant (different UIDs) fire these
+             intents. Registering ACTION_ASSIST makes the app selectable under
+             Settings › Apps › Default apps › Digital assistant app; picking it
+             routes the power-button hold / assistant gesture here. After the
+             Whisper transcription the transcript is routed local-first (see
+             LocalCommands). -->
+        <activity
+            android:name=".QuickVoiceActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.AgentMessenger">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Legacy alias some OEMs use for the assistant gesture. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
