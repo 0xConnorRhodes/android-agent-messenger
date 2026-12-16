@@ -14,24 +14,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- API 33+: recording + conversation notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Local voice commands: set timers/alarms via the user's default clock app. -->
-    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-
-    <!-- Package visibility (API 30+): resolve the default clock app for
-         timer/alarm local commands, and list launchable apps for the
-         "open <app>" command and its picker. -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.SET_TIMER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.SET_ALARM" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
+    <!-- Downloading reply file links into shared storage on API 26-28 only
+         (API 29+ uses MediaStore Downloads, no permission needed). -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"
+        tools:ignore="ScopedStorage" />
 
     <application
         android:name=".AgentMessengerApplication"
@@ -55,15 +43,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Deep link targets for reply notifications: tapping opens the
-                 agent's thread (or channel) directly. singleTask routes a
-                 re-launch through onNewIntent so a warm app also navigates. -->
+            <!-- Deep link target for the conversation notification: tapping
+                 opens the (single) chat. singleTask routes a re-launch through
+                 onNewIntent so a warm app also comes forward. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="agent-messenger" android:host="agent" />
-                <data android:scheme="agent-messenger" android:host="channel" />
             </intent-filter>
         </activity>
 
@@ -86,30 +73,5 @@
                 <action android:name="com.connor.agentmessenger.action.REPLY" />
             </intent-filter>
         </receiver>
-
-        <!-- Voice capture entry point for BOTH the long-press launcher shortcut
-             ("Voice · <Agent>") and the system digital assistant: exported
-             because launcher / system assistant (different UIDs) fire these
-             intents. Registering ACTION_ASSIST makes the app selectable under
-             Settings › Apps › Default apps › Digital assistant app; picking it
-             routes the power-button hold / assistant gesture here. After the
-             Whisper transcription the transcript is routed local-first (see
-             LocalCommands). -->
-        <activity
-            android:name=".QuickVoiceActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.AgentMessenger">
-            <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <!-- Legacy alias some OEMs use for the assistant gesture. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VOICE_COMMAND" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
     </application>
 </manifest>

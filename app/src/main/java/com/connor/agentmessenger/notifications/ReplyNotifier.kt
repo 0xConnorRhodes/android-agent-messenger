@@ -24,13 +24,11 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.connor.agentmessenger.MainActivity
 import com.connor.agentmessenger.R
-import com.connor.agentmessenger.data.Favorites
-import com.connor.agentmessenger.telemetry.Telemetry
 import kotlin.math.abs
 
 /**
- * Posts a **conversation** notification when an agent reply lands and the user
- * is not already looking at that thread.
+ * Posts a **conversation** notification when a reply lands and the user is
+ * not already looking at the chat.
  *
  * Uses [NotificationCompat.MessagingStyle] plus a long-lived sharing shortcut
  * so Android treats it like SMS/WhatsApp: the shade shows a message thread
@@ -45,8 +43,6 @@ object ReplyNotifier {
 
     /** Intent action fired by the notification's Reply button. */
     const val ACTION_REPLY = "com.connor.agentmessenger.action.REPLY"
-    /** Extra carrying the agent name on the reply intent. */
-    const val EXTRA_AGENT = "agent"
     /** RemoteInput result key for the typed reply text. */
     const val KEY_REPLY_TEXT = "reply_text"
 
@@ -99,27 +95,17 @@ object ReplyNotifier {
 
     /**
      * Post a conversation notification if the user is not already watching
-     * [agent]'s thread. Safe to call from UnifiedPush (same notification id;
-     * duplicate last-lines no-op).
+     * the chat. Safe to call from any thread; duplicates no-op.
      */
-    fun notifyIfUnwatched(context: Context, agent: String, threadTitle: String, text: String) {
-        if (!AppVisibility.shouldNotify(agent)) {
-            Telemetry.event("notify_skip", AppVisibility.snapshot(agent, mapOf("reason" to "watching")))
-            return
+    fun notifyIfUnwatched(context: Context, text: String) {
+        if (AppVisibility.shouldNotify()) {
+            notifyReply(context, text)
         }
-        notifyReply(context, agent, threadTitle, text)
     }
 
-    fun notifyReply(context: Context, agent: String, threadTitle: String, text: String) {
+    fun notifyReply(context: Context, text: String) {
         val body = preview(text)
-        postMessage(
-            context,
-            agent = agent,
-            threadTitle = threadTitle,
-            text = body,
-            fromUser = false,
-            alert = true,
-        )
+        postMessage(context, text = body, fromUser = false, alert = true)
     }
 
     /**
@@ -128,109 +114,54 @@ object ReplyNotifier {
      * message, like any other messaging app. Always updates (never dismisses):
      * Android requires a notification update after handling RemoteInput.
      */
-    fun appendOutgoing(context: Context, agent: String, text: String) {
-        val title = existingThreadTitle(context, agent).orEmpty()
-        postMessage(
-            context,
-            agent = agent,
-            threadTitle = title,
-            text = preview(text),
-            fromUser = true,
-            alert = false,
-        )
+    fun appendOutgoing(context: Context, text: String) {
+        postMessage(context, text = preview(text), fromUser = true, alert = false)
     }
 
-    /** Dismiss the active reply notification for [agent] (e.g. thread opened). */
-    fun cancel(context: Context, agent: String) {
+    /** Dismiss the active reply notification (e.g. reply handled). */
+    fun cancel(context: Context) {
         runCatching {
-            NotificationManagerCompat.from(context).cancel(notificationId(agent))
+            NotificationManagerCompat.from(context).cancel(notificationId())
         }
     }
 
-    /** Stable per-agent notification id so a new reply replaces the previous one. */
-    fun notificationId(agent: String): Int = abs(agent.hashCode())
+    /** Stable notification id (one conversation). */
+    fun notificationId(): Int = abs(CONTACT_ID.hashCode())
 
-    /**
-     * Post a simple channel notification (one push per settled chain arrives
-     * already aggregated; no MessagingStyle/inline reply — channel sends go
-     * through the channel screen). Deep links back to that channel.
-     */
-    fun notifyChannel(context: Context, channelId: String, title: String, text: String) {
-        ensureChannel(context)
-        if (!hasPermission(context)) return
-        val id = notificationId("chan:$channelId")
-        val deepLink = Uri.parse("agent-messenger://channel/${Uri.encode(channelId)}")
-        val tapIntent = Intent(Intent.ACTION_VIEW, deepLink, context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val pending = PendingIntent.getActivity(
-            context,
-            id,
-            tapIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val body = preview(text)
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title.ifBlank { "Channel" })
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(pending)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
-            .build()
-        runCatching {
-            NotificationManagerCompat.from(context).notify(id, notification)
-        }
-    }
+    private const val CONTACT_ID = "winter"
 
     private fun postMessage(
         context: Context,
-        agent: String,
-        threadTitle: String,
         text: CharSequence,
         fromUser: Boolean,
         alert: Boolean,
     ) {
         ensureChannel(context)
         if (!hasPermission(context)) {
-            Log.w(TAG, "skip notify for %s: POST_NOTIFICATIONS not granted".format(agent))
-            if (alert) {
-                Telemetry.event("notify_skip", AppVisibility.snapshot(agent, mapOf("reason" to "permission")))
-            }
+            Log.w(TAG, "skip notify: POST_NOTIFICATIONS not granted")
             return
         }
-        val person = if (fromUser) userPerson() else agentPerson(agent)
-        val existing = existingStyle(context, agent)
+        val person = if (fromUser) userPerson() else agentPerson()
+        val existing = existingStyle(context)
         val last = existing?.messages?.lastOrNull()
         if (last != null && last.text?.toString() == text.toString() && personKey(last.person) == person.key) {
             return
         }
         val style = appendAndTrim(existing, text, person)
-        val title = threadTitle.trim().ifBlank {
-            existingThreadTitle(context, agent).orEmpty()
-        }
-        val shortcut = conversationShortcut(context, agent)
+        val shortcut = conversationShortcut(context)
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
 
-        val deepLink = Uri.parse("agent-messenger://agent/${Uri.encode(agent)}")
-        val tapIntent = Intent(Intent.ACTION_VIEW, deepLink, context, MainActivity::class.java)
+        val tapIntent = Intent(Intent.ACTION_VIEW, deepLink(), context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pending = PendingIntent.getActivity(
             context,
-            notificationId(agent),
+            notificationId(),
             tapIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val extras = Bundle().apply {
-            putString(EXTRA_AGENT, agent)
-            if (title.isNotBlank()) putString(EXTRA_THREAD_TITLE, title)
-        }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(Favorites.displayName(agent))
+            .setContentTitle(agentPerson().name)
             .setContentText(text)
             .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -244,39 +175,27 @@ object ReplyNotifier {
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setShortcutInfo(shortcut)
-            .addExtras(extras)
-            .addAction(buildReplyAction(context, agent))
-        if (title.isNotBlank()) {
-            builder.setSubText(title)
-        }
+            .addAction(buildReplyAction(context))
         runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId(agent), builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId(), builder.build())
             if (alert) {
                 AppVisibility.clearBackgrounded()
-                Telemetry.event("notify_post", AppVisibility.snapshot(agent, mapOf("ok" to true)))
             }
         }.onFailure { e ->
-            Log.w(TAG, "notify failed for %s: %s".format(agent, e.message))
-            if (alert) {
-                Telemetry.event(
-                    "notify_post",
-                    AppVisibility.snapshot(agent, mapOf("ok" to false, "error" to e.message)),
-                )
-            }
+            Log.w(TAG, "notify failed: %s".format(e.message))
         }
     }
 
     /** "Reply" action with an inline RemoteInput (phones since API 24). The
      *  PendingIntent must be MUTABLE so the system can attach the typed text. */
-    private fun buildReplyAction(context: Context, agent: String): NotificationCompat.Action {
+    private fun buildReplyAction(context: Context): NotificationCompat.Action {
         val remoteInput = RemoteInput.Builder(KEY_REPLY_TEXT).setLabel("Reply").build()
         val intent = Intent(context, ReplyActionReceiver::class.java).apply {
             action = ACTION_REPLY
-            putExtra(EXTRA_AGENT, agent)
         }
         val replyPendingIntent = PendingIntent.getBroadcast(
             context,
-            notificationId(agent),
+            notificationId(),
             intent,
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -292,29 +211,30 @@ object ReplyNotifier {
             .build()
     }
 
-    private fun conversationShortcut(context: Context, agent: String): ShortcutInfoCompat {
-        val deepLink = Uri.parse("agent-messenger://agent/${Uri.encode(agent)}")
-        val intent = Intent(Intent.ACTION_VIEW, deepLink, context, MainActivity::class.java)
-        return ShortcutInfoCompat.Builder(context, shortcutId(agent))
-            .setShortLabel(Favorites.displayName(agent))
-            .setLongLabel(Favorites.displayName(agent))
+    private fun deepLink(): Uri = Uri.parse("agent-messenger://agent/$CONTACT_ID")
+
+    private fun conversationShortcut(context: Context): ShortcutInfoCompat {
+        val intent = Intent(Intent.ACTION_VIEW, deepLink(), context, MainActivity::class.java)
+        return ShortcutInfoCompat.Builder(context, shortcutId())
+            .setShortLabel(com.connor.agentmessenger.data.ChatRepo.CONTACT_NAME)
+            .setLongLabel(com.connor.agentmessenger.data.ChatRepo.CONTACT_NAME)
             .setIcon(IconCompat.createWithResource(context, R.drawable.ic_launcher_foreground))
             .setIntent(intent)
-            .setPerson(agentPerson(agent))
+            .setPerson(agentPerson())
             .setLongLived(true)
             .setCategories(setOf("android.shortcut.conversation"))
             .build()
     }
 
-    private fun shortcutId(agent: String) = "conversation:$agent"
+    private fun shortcutId() = "conversation:$CONTACT_ID"
 
     private fun userPerson(): Person =
         Person.Builder().setName("You").setKey("user").build()
 
-    private fun agentPerson(agent: String): Person =
+    private fun agentPerson(): Person =
         Person.Builder()
-            .setName(Favorites.displayName(agent))
-            .setKey(agent)
+            .setName(com.connor.agentmessenger.data.ChatRepo.CONTACT_NAME)
+            .setKey(CONTACT_ID)
             .setBot(true)
             .setImportant(true)
             .build()
@@ -332,24 +252,17 @@ object ReplyNotifier {
             style.addMessage(m.text, m.timestamp, m.person)
         }
         style.addMessage(text, System.currentTimeMillis(), person)
-        // 1:1: leave conversationTitle unset so the agent name is the header.
-        // If a leftover group title was on [existing], do not copy it.
         return style
     }
 
-    private fun existingStyle(context: Context, agent: String): NotificationCompat.MessagingStyle? {
-        val notif = activeNotification(context, agent) ?: return null
+    private fun existingStyle(context: Context): NotificationCompat.MessagingStyle? {
+        val notif = activeNotification(context) ?: return null
         return NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif)
     }
 
-    private fun existingThreadTitle(context: Context, agent: String): String? {
-        val notif = activeNotification(context, agent) ?: return null
-        return notif.extras.getString(EXTRA_THREAD_TITLE)?.takeIf { it.isNotBlank() }
-    }
-
-    private fun activeNotification(context: Context, agent: String): android.app.Notification? {
+    private fun activeNotification(context: Context): android.app.Notification? {
         val mgr = context.getSystemService(NotificationManager::class.java) ?: return null
-        val id = notificationId(agent)
+        val id = notificationId()
         return mgr.activeNotifications.firstOrNull { it.id == id }?.notification
     }
 

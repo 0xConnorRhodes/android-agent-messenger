@@ -1,10 +1,10 @@
 package com.connor.agentmessenger.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -15,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,39 +33,36 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,107 +72,71 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.SubcomposeAsyncImage
 import com.connor.agentmessenger.data.ChatMessage
+import com.connor.agentmessenger.data.ChatRepo
+import com.connor.agentmessenger.data.ConnectionState
+import com.connor.agentmessenger.data.DownloadState
 import com.connor.agentmessenger.data.RecordingState
-import com.connor.agentmessenger.data.Skill
 import com.connor.agentmessenger.data.StagedAttachment
-import com.connor.agentmessenger.data.ThreadSummary
 import com.connor.agentmessenger.notifications.AppVisibility
-import com.connor.agentmessenger.notifications.ReplyNotifier
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.net.URLDecoder
+import java.util.Locale
 
+/**
+ * The one conversation: the main chat with the agent. Local history only —
+ * the server keeps the real thread; this app records what it sent and
+ * received (plus other-surface messages while the stream is connected).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ThreadScreen(
-    agent: String,
-    vm: MessengerViewModel,
-    onBack: () -> Unit,
-    /** Optional specific thread to open (from the Chats tab). When set, the
-     *  session is activated server-side and loaded; otherwise the agent's
-     *  active thread is shown (the existing behaviour). */
-    threadId: String? = null,
+fun ChatScreen(
+    vm: ChatViewModel,
+    onOpenSettings: () -> Unit,
 ) {
-    val state by vm.ui.collectAsStateWithLifecycle()
+    val chat by vm.chat.collectAsStateWithLifecycle()
     val voice by vm.voice.collectAsStateWithLifecycle()
-    val thread = state.threads[agent] ?: ThreadState()
+    val attachment by vm.attachment.collectAsStateWithLifecycle()
+    val downloads by vm.downloads.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    LaunchedEffect(agent, threadId) {
-        if (!threadId.isNullOrBlank()) vm.openSession(agent, threadId)
-        else vm.openThread(agent)
-    }
+    var draft by remember { mutableStateOf("") }
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
-    // Presence heartbeat while this screen is visible: suppresses server-side
-    // push for replies the user is already watching.
-    //
-    // Do not cancel the conversation notification on resume. Locking the phone
-    // pauses this screen; the wait service may post while the screen is off;
-    // unlocking resumes the same composition and used to dismiss the shade
-    // entry before it was visible.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var resumed by remember { mutableStateOf(true) }
-    DisposableEffect(lifecycleOwner, agent) {
-        AppVisibility.visibleAgent = agent
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    resumed = true
-                    AppVisibility.visibleAgent = agent
-                    vm.openThread(agent) // pick up in-flight runs after background
-                }
-                Lifecycle.Event.ON_PAUSE -> {
-                    resumed = false
-                    AppVisibility.markBackgrounded()
-                    if (AppVisibility.visibleAgent == agent) {
-                        AppVisibility.visibleAgent = null
-                    }
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
+    // Presence bookkeeping so reply notifications stay quiet while the
+    // thread is open and visible.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        AppVisibility.visibleAgent = ChatRepo.CONTACT_ID
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            if (AppVisibility.visibleAgent == agent) {
+            if (AppVisibility.visibleAgent == ChatRepo.CONTACT_ID) {
                 AppVisibility.visibleAgent = null
             }
         }
     }
-    LaunchedEffect(agent, thread.threadId, resumed) {
-        if (!resumed || thread.threadId.isNullOrBlank()) return@LaunchedEffect
-        while (isActive) {
-            vm.touchPresence(agent)
-            delay(20_000)
-        }
-    }
 
-    var draft by remember { mutableStateOf("") }
-    var menuOpen by remember { mutableStateOf(false) }
-    var showSessions by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isNotEmpty()) vm.addAttachments(agent, uris)
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { vm.addAttachment(it) }
     }
     val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result[Manifest.permission.RECORD_AUDIO] == true) vm.startRecording()
@@ -190,17 +150,14 @@ fun ThreadScreen(
         )
     }
 
-    // Auto-scroll to the newest message ONLY when the user is already at
-    // (or near) the bottom, or on the first paint of a thread. Previously this
-    // fired on every message-count / generating change no matter where the
-    // user had scrolled, yanking them back to the bottom while they read
-    // history mid-conversation.
-    var initializedThread by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(thread.threadId, thread.messages.size, thread.generating) {
-        if (thread.messages.isEmpty()) return@LaunchedEffect
-        val last = thread.messages.size - 1
-        if (initializedThread != thread.threadId) {
-            initializedThread = thread.threadId
+    // Auto-scroll to the newest message only when already near the bottom
+    // (or on first paint), so reading history mid-conversation isn't yanked.
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(chat.messages.size, chat.sending) {
+        if (chat.messages.isEmpty()) return@LaunchedEffect
+        val last = chat.messages.size - 1
+        if (!initialized) {
+            initialized = true
             listState.scrollToItem(last)
             return@LaunchedEffect
         }
@@ -214,42 +171,40 @@ fun ThreadScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusDot(connected = chat.connection == ConnectionState.CONNECTED)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(ChatRepo.CONTACT_NAME, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when (chat.connection) {
+                                    ConnectionState.NOT_CONFIGURED -> "not configured"
+                                    ConnectionState.CONNECTING -> "connecting…"
+                                    ConnectionState.CONNECTED -> "connected"
+                                    ConnectionState.UNREACHABLE -> "unreachable"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 },
-                title = { ThreadHeader(agent, thread.title, thread.running, thread.generating) },
                 actions = {
-                    IconButton(onClick = { showSessions = true }) {
-                        Icon(Icons.Filled.History, contentDescription = "Sessions")
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
                     }
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "More")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Filled.AddComment, contentDescription = null) },
-                            text = { Text("New conversation") },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                            text = { Text("Clear local history") },
                             onClick = {
                                 menuOpen = false
-                                vm.newConversation(agent)
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) },
-                            text = { Text("Previous sessions") },
-                            onClick = {
-                                menuOpen = false
-                                showSessions = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Filled.Stop, contentDescription = null) },
-                            text = { Text("Stop session") },
-                            onClick = {
-                                menuOpen = false
-                                vm.stopSession(agent)
+                                confirmClear = true
                             },
                         )
                     }
@@ -259,25 +214,23 @@ fun ThreadScreen(
         },
         bottomBar = {
             when {
-                thread.muse -> ReadOnlyBar()
                 voice.state == RecordingState.RECORDING -> RecordingBar(
                     elapsedSec = voice.elapsedSec,
-                    onSend = { vm.stopRecordingAndSend(agent) },
+                    onSend = { vm.stopRecordingAndTranscribe { text -> draft = text } },
                     onCancel = { vm.cancelRecording() },
                 )
                 voice.state == RecordingState.TRANSCRIBING -> TranscribingBar()
                 else -> Composer(
                     text = draft,
                     onText = { draft = it },
-                    attachments = thread.attachments,
-                    skills = thread.skills,
-                    onAttach = { pickFiles.launch("*/*") },
-                    onRemoveAttachment = { vm.removeAttachment(agent, it) },
+                    attachment = attachment,
+                    onAttach = { pickFile.launch("*/*") },
+                    onRemoveAttachment = { vm.removeAttachment() },
                     onSend = {
                         if (draft.isNotBlank()) {
                             val msg = draft
                             draft = ""
-                            vm.sendMessage(agent, msg)
+                            vm.sendMessage(msg)
                         }
                     },
                     onDictate = startRecording,
@@ -291,8 +244,9 @@ fun ThreadScreen(
                 .padding(padding),
         ) {
             when {
-                thread.loading -> LoadingState()
-                thread.messages.isEmpty() -> EmptyThread(thread.error)
+                chat.messages.isEmpty() && chat.connection == ConnectionState.NOT_CONFIGURED ->
+                    NotConfiguredState(onOpenSettings)
+                chat.messages.isEmpty() -> EmptyThread(chat.error)
                 else -> {
                     LazyColumn(
                         state = listState,
@@ -303,11 +257,21 @@ fun ThreadScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(thread.messages, key = { it.id }) { msg ->
-                            MessageBubble(msg)
+                        items(chat.messages, key = { it.id }) { msg ->
+                            MessageBubble(msg, downloads, vm)
                         }
-                        if (thread.generating) {
+                        if (chat.sending) {
                             item { TypingIndicator() }
+                        }
+                        chat.error?.let { err ->
+                            item {
+                                Text(
+                                    err,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -315,49 +279,33 @@ fun ThreadScreen(
         }
     }
 
-    if (showSessions) {
-        SessionsSheet(
-            threads = thread.threads,
-            onDismiss = { showSessions = false },
-            onOpen = { tid ->
-                showSessions = false
-                vm.openSession(agent, tid)
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear local history") },
+            text = { Text("Messages this app sent and received are removed from the app. ${ChatRepo.CONTACT_NAME}'s own history is not touched.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    vm.clearHistory()
+                }) { Text("Clear") }
             },
-            onDelete = { tid ->
-                vm.deleteSession(agent, tid)
-            },
-            onNew = {
-                showSessions = false
-                vm.newConversation(agent)
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
             },
         )
     }
 }
 
-@Composable
-private fun ThreadHeader(name: String, title: String, running: Boolean, generating: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        StatusDot(running = running || generating)
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(name.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.SemiBold)
-            Text(
-                title.ifBlank { "New conversation" },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                maxLines = 1,
-            )
-        }
-    }
-}
+// -- message rendering -------------------------------------------------------
 
 @Composable
-private fun StatusDot(running: Boolean) {
+private fun StatusDot(connected: Boolean) {
     Box(
         Modifier
             .size(8.dp)
             .clip(CircleShape)
-            .background(if (running) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary),
+            .background(if (connected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary),
     )
 }
 
@@ -365,36 +313,31 @@ private fun StatusDot(running: Boolean) {
 private fun SelectableBubbleText(
     text: String,
     color: Color,
-    style: TextStyle = LocalTextStyle.current,
+    style: TextStyle = androidx.compose.material3.LocalTextStyle.current,
 ) {
     SelectionContainer {
         Text(text, color = color, style = style)
     }
 }
 
+/** The URL-shaped content of a message, for download-state lookup. */
 @Composable
-private fun MessageBubble(msg: ChatMessage) {
+private fun MessageBubble(
+    msg: ChatMessage,
+    downloads: Map<String, DownloadState>,
+    vm: ChatViewModel,
+) {
     val maxBubbleWidth = LocalConfiguration.current.screenWidthDp.dp * 0.8f
     when (msg.role) {
         "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Column(horizontalAlignment = Alignment.End) {
-                if (msg.from == "muse") {
-                    Text(
-                        "Muse",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(end = 4.dp, bottom = 2.dp),
-                    )
-                }
-                Box(
-                    Modifier
-                        .widthIn(max = maxBubbleWidth)
-                        .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    SelectableBubbleText(msg.text, color = MaterialTheme.colorScheme.onPrimary)
-                }
+            Box(
+                Modifier
+                    .widthIn(max = maxBubbleWidth)
+                    .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                SelectableBubbleText(msg.text, color = MaterialTheme.colorScheme.onPrimary)
             }
         }
         "assistant" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
@@ -405,7 +348,7 @@ private fun MessageBubble(msg: ChatMessage) {
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                AssistantBubbleContent(msg)
+                AssistantBubbleContent(msg, downloads, vm)
             }
         }
         else -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -427,34 +370,231 @@ private fun MessageBubble(msg: ChatMessage) {
 }
 
 /**
- * Renders an agent reply. Non-error replies are parsed as Markdown (headings,
- * lists, code blocks, links, inline formatting) so agent output reads like the
- * source it came from; errors stay plain red text. The Markdown composable
- * inherits its body colour from [LocalContentColor], and a SelectionContainer
- * keeps the whole reply copyable.
+ * Renders an agent reply: image URLs inline as images, other URLs as
+ * downloadable file cards, the remaining text as Markdown (headings, lists,
+ * code blocks, links, inline formatting). Errors stay plain red text.
  */
 @Composable
-private fun AssistantBubbleContent(msg: ChatMessage) {
+private fun AssistantBubbleContent(
+    msg: ChatMessage,
+    downloads: Map<String, DownloadState>,
+    vm: ChatViewModel,
+) {
     val color = if (msg.error) MaterialTheme.colorScheme.error
     else MaterialTheme.colorScheme.onSurface
     if (msg.error) {
         SelectableBubbleText(msg.text, color = color)
         return
     }
-    CompositionLocalProvider(LocalContentColor provides color) {
-        SelectionContainer {
-            Markdown(
-                content = msg.text,
-                modifier = Modifier,
-                // Stock blockQuote component drops all but the first paragraph
-                // of a multi-paragraph quote; see FullMarkdownBlockQuote.
-                components = markdownComponents(
-                    blockQuote = { FullMarkdownBlockQuote(it.content, it.node) },
-                ),
-            )
+    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides color) {
+        Column {
+            val segments = remember(msg.id, msg.text) { splitReply(msg.text) }
+            segments.forEach { segment ->
+                when (segment) {
+                    is ReplySegment.Text -> if (segment.markdown.isNotBlank()) {
+                        SelectionContainer {
+                            Markdown(
+                                content = segment.markdown,
+                                modifier = Modifier,
+                                // Stock blockQuote component drops all but the first
+                                // paragraph of a multi-paragraph quote; see
+                                // FullMarkdownBlockQuote.
+                                components = markdownComponents(
+                                    blockQuote = { FullMarkdownBlockQuote(it.content, it.node) },
+                                ),
+                            )
+                        }
+                    }
+                    is ReplySegment.Image -> InlineImage(segment.url)
+                    is ReplySegment.File -> FileCard(segment.url, segment.name, downloads[segment.url]) {
+                        vm.startDownload(segment.url, segment.name)
+                    }
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun InlineImage(url: String) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) {
+        FileCard(url, urlName(url), null, onDownload = {})
+        return
+    }
+    SubcomposeAsyncImage(
+        model = url,
+        contentDescription = "attached image",
+        contentScale = ContentScale.FillWidth,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp)),
+        loading = {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        },
+        error = { failed = true },
+    )
+}
+
+@Composable
+private fun FileCard(
+    url: String,
+    name: String,
+    download: DownloadState?,
+    onDownload: () -> Unit,
+) {
+    val state = download
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(enabled = state?.status != DownloadState.Status.DOWNLOADING, onClick = onDownload)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (state?.status) {
+            DownloadState.Status.DOWNLOADING -> CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.dp,
+            )
+            DownloadState.Status.DONE -> Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(20.dp),
+            )
+            DownloadState.Status.FAILED -> Icon(
+                Icons.Filled.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp),
+            )
+            else -> Icon(
+                Icons.Filled.InsertDriveFile,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+            val statusLine = when (state?.status) {
+                DownloadState.Status.DOWNLOADING -> "Downloading ${state.progress}%"
+                DownloadState.Status.DONE -> state.savedTo?.let { "Saved to $it" } ?: "Downloaded"
+                DownloadState.Status.FAILED -> state.error?.let { "Failed — tap to retry" } ?: "Failed — tap to retry"
+                else -> "Tap to download"
+            }
+            Text(
+                statusLine,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+            if (state?.status == DownloadState.Status.DOWNLOADING) {
+                LinearProgressIndicator(
+                    progress = { (state.progress ?: 0) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+// -- reply segmenting --------------------------------------------------------
+
+/** One piece of a rendered reply. */
+sealed class ReplySegment {
+    /** Markdown text with URLs removed. */
+    data class Text(val markdown: String) : ReplySegment()
+
+    /** An image URL: rendered inline. */
+    data class Image(val url: String) : ReplySegment()
+
+    /** Any other URL: rendered as a file card that downloads on tap. */
+    data class File(val url: String, val name: String) : ReplySegment()
+}
+
+private val MD_IMAGE = Regex("!\\[[^\\]]*\\]\\((https?://[^)\\s]+)\\)")
+private val MD_LINK = Regex("\\[[^\\]]+\\]\\((https?://[^)\\s]+)\\)")
+private val BARE_URL = Regex("https?://[^\\s<>\"')\\]]+")
+private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
+
+/**
+ * Split a reply into markdown text and URL segments. Markdown images become
+ * [ReplySegment.Image], every other URL (bare or markdown-linked) becomes a
+ * [ReplySegment.File]; the matched syntax is removed from the text around it.
+ */
+fun splitReply(text: String): List<ReplySegment> {
+    data class Hit(val range: IntRange, val url: String, val isImage: Boolean)
+
+    val hits = mutableListOf<Hit>()
+    MD_IMAGE.findAll(text).forEach { m ->
+        hits.add(Hit(m.range, m.groupValues[1], true))
+    }
+    MD_LINK.findAll(text).forEach { m ->
+        val url = m.groupValues[1]
+        hits.add(Hit(m.range, url, url.isImageUrl()))
+    }
+    BARE_URL.findAll(text).forEach { m ->
+        val url = m.value.trimEnd('.', ',', ';', ':', '!', '?')
+        // Skip URLs already captured by a markdown construct overlapping this range.
+        if (hits.none { it.range.intersects(m.range) }) {
+            hits.add(Hit(m.range, url, url.isImageUrl()))
+        }
+    }
+    val sorted = hits.sortedBy { it.range.first }
+    val segments = mutableListOf<ReplySegment>()
+    var cursor = 0
+    for (hit in sorted) {
+        if (hit.range.first < cursor) continue // overlapping (markdown link inside already-taken span)
+        if (hit.range.first > cursor) {
+            segments.add(ReplySegment.Text(text.substring(cursor, hit.range.first).trim()))
+        }
+        segments.add(
+            if (hit.isImage) ReplySegment.Image(hit.url)
+            else ReplySegment.File(hit.url, urlName(hit.url)),
+        )
+        cursor = hit.range.last + 1
+    }
+    if (cursor < text.length) segments.add(ReplySegment.Text(text.substring(cursor).trim()))
+    return segments.ifEmpty { listOf(ReplySegment.Text(text)) }
+}
+
+private fun IntRange.intersects(other: IntRange): Boolean =
+    first <= other.last && other.first <= last
+
+private fun String.isImageUrl(): Boolean {
+    val path = substringBefore('?').substringBefore('#')
+    val ext = path.substringAfterLast('.', "").lowercase(Locale.US)
+    return ext in IMAGE_EXTS
+}
+
+private fun urlName(url: String): String {
+    val path = url.substringBefore('?').substringBefore('#')
+    val raw = path.substringAfterLast('/')
+    val name = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: raw
+    return name.ifBlank { path.ifBlank { url } }
+}
+
+// -- empty states --------------------------------------------------------------
 
 @Composable
 private fun TypingIndicator() {
@@ -511,15 +651,25 @@ private fun TypingDots() {
 }
 
 @Composable
-private fun LoadingState() {
+private fun NotConfiguredState(onOpenSettings: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "Server not configured",
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+            Spacer(Modifier.height(10.dp))
+            TextButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open Settings")
+            }
+        }
     }
 }
 
 @Composable
-private fun EmptyThread(error: String?) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun EmptyThread(error: String?) {    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "Send a message to start",
@@ -533,113 +683,6 @@ private fun EmptyThread(error: String?) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SessionsSheet(
-    threads: List<ThreadSummary>,
-    onDismiss: () -> Unit,
-    onOpen: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onNew: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.padding(bottom = 16.dp)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Sessions",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onNew) {
-                    Icon(Icons.Filled.AddComment, contentDescription = "New conversation")
-                }
-            }
-            if (threads.isEmpty()) {
-                Text(
-                    "No previous sessions",
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-            } else {
-                LazyColumn(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
-                ) {
-                    items(threads, key = { it.id }) { t ->
-                        SessionRow(
-                            thread = t,
-                            onOpen = { onOpen(t.id) },
-                            onDelete = { onDelete(t.id) },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionRow(thread: ThreadSummary, onOpen: () -> Unit, onDelete: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                thread.title.ifBlank { thread.preview },
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (thread.active) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-            )
-            Text(
-                "${relativeTime(thread.lastActivity)} · ${thread.messageCount} msgs",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-            )
-        }
-        if (thread.origin == "muse") {
-            Text(
-                "via muse",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-        } else if (thread.active) {
-            Text(
-                "active",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-        }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-        }
-    }
-}
-
-@Composable
-private fun ReadOnlyBar() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            "Read-only: Muse conversation",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-        )
-    }
-}
 
 // -- composer / recording ---------------------------------------------------
 
@@ -647,14 +690,13 @@ private fun ReadOnlyBar() {
 private fun Composer(
     text: String,
     onText: (String) -> Unit,
-    attachments: List<StagedAttachment>,
+    attachment: StagedAttachment?,
     onAttach: () -> Unit,
-    onRemoveAttachment: (String) -> Unit,
+    onRemoveAttachment: () -> Unit,
     onSend: () -> Unit,
     onDictate: () -> Unit,
-    skills: List<Skill> = emptyList(),
 ) {
-    // TextFieldValue wrapper so programmatic changes (skill-chip insert,
+    // TextFieldValue wrapper so programmatic changes (transcript insert,
     // send clear) place the cursor at the end, right of the inserted text.
     // Typed edits update both, so the sync below never fights the IME.
     var field by remember { mutableStateOf(TextFieldValue(text)) }
@@ -668,36 +710,8 @@ private fun Composer(
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        // Slash-command picker for this agent's skills (1:1 chats have a
-        // single agent, so no owner routing — just insert the command).
-        val cmdMatch = Regex("^/([\\w-]*)$").find(text)
-        if (cmdMatch != null && skills.isNotEmpty()) {
-            val hits = skills.filter { it.name.startsWith(cmdMatch.groupValues[1], ignoreCase = true) }
-            if (hits.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    hits.forEach { skill ->
-                        Text(
-                            "/${skill.name}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable { onText("/${skill.name} ") }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-        }
-        if (attachments.isNotEmpty()) {
-            AttachmentChips(attachments, onRemoveAttachment)
+        attachment?.let { att ->
+            AttachmentChip(att, onRemoveAttachment)
         }
         Row(
             Modifier
@@ -735,12 +749,11 @@ private const val LONG_PRESS_MS = 500
 private const val RING_DELAY_MS = 150
 
 /**
- * Always a Send button — even while the agent is generating (a follow-up send
- * is queued server-side and answered after the current turn). A quick press
- * sends the message; press-and-hold fills
- * a circular progress ring around the icon, and once the ring completes it
- * starts Whisper dictation (the existing startRecording flow). A release
- * before completion cancels the ring and sends instead.
+ * Always a Send button — even while a reply is pending (follow-ups queue
+ * server-side on the chat). A quick press sends the message; press-and-hold
+ * fills a circular progress ring around the icon, and once the ring completes
+ * it starts dictation. A release before completion cancels the ring and sends
+ * instead.
  */
 @Composable
 private fun SendButton(
@@ -803,27 +816,10 @@ private fun SendButton(
 }
 
 @Composable
-private fun AttachmentChips(
-    attachments: List<StagedAttachment>,
-    onRemove: (String) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        attachments.forEach { att ->
-            AttachmentChip(att) { onRemove(att.uri) }
-        }
-    }
-}
-
-@Composable
 private fun AttachmentChip(att: StagedAttachment, onRemove: () -> Unit) {
     Row(
         Modifier
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -864,7 +860,7 @@ private fun RecordingBar(elapsedSec: Int, onSend: () -> Unit, onCancel: () -> Un
             Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = MaterialTheme.colorScheme.error)
         }
         IconButton(onClick = onSend) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send voice message")
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Transcribe voice message")
         }
     }
 }

@@ -28,7 +28,7 @@ import com.connor.agentmessenger.R
  * background, so the user can turn the screen off mid-recording and capture
  * continues.
  *
- * The actual `AudioRecord` lives in `AudioRecorder` / `MessengerViewModel`; this
+ * The actual `AudioRecord` lives in `AudioRecorder` / `ChatViewModel`; this
  * service only holds the microphone foreground privilege + a sticky notification
  * for the recording's duration. It is started while the app is in the foreground
  * (user taps record) and stopped when the recording stops.

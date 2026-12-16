@@ -129,4 +129,7 @@ dependencies {
 
     // Markdown rendering for agent replies (Compose-native, Material 3).
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.27.0")
+
+    // Inline image rendering for image URLs in replies.
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }
