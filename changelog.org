@@ -2,7 +2,7 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
-* Recover an in-flight reply after a process kill; surface poll timeouts
+* Recover an in-flight reply after a process kill; surface poll timeouts (v81)
 <2026-12-16 Wed>
 
 A Doze kill mid-poll left an unanswered send sitting in the history on
