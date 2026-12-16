@@ -2,6 +2,15 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Recover an in-flight reply after a process kill; surface poll timeouts
+<2026-12-16 Wed>
+
+A Doze kill mid-poll left an unanswered send sitting in the history on
+relaunch. Startup now polls /api/pending for three minutes when the
+last message is an unanswered send (the server worker keeps running
+past the request), and a poll that times out surfaces an error instead
+of leaving the typing indicator up forever.
+
 * Trim sends; drop stream user echoes that match our own recent sends (v80)
 <2026-12-16 Wed>
 
