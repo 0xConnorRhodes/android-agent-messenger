@@ -2,7 +2,7 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
-* Trim sends; drop stream user echoes that match our own recent sends
+* Trim sends; drop stream user echoes that match our own recent sends (v80)
 <2026-12-16 Wed>
 
 A draft with a leading space made the endpoint's exact-text echo
