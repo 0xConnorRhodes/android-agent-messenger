@@ -2,6 +2,15 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Trim sends; drop stream user echoes that match our own recent sends
+<2026-12-16 Wed>
+
+A draft with a leading space made the endpoint's exact-text echo
+suppression miss: the trimmed display_text came back on the stream as
+a foreign user message and the bubble showed twice. Sends are trimmed
+now, and the app drops stream user messages equal to one of its own
+recent sends (same window it uses to dedupe replies).
+
 * Client for the main-chat endpoint: send/poll engine, SSE stream, Settings (v79)
 <2026-12-16 Wed>
 
