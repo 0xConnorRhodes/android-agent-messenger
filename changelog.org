@@ -2,7 +2,7 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
-* Client for the main-chat endpoint: send/poll engine, SSE stream, Settings
+* Client for the main-chat endpoint: send/poll engine, SSE stream, Settings (v79)
 <2026-12-16 Wed>
 
 The throwing stub ApiClient is replaced with the real client for the
