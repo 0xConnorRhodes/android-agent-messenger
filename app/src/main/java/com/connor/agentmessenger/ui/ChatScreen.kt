@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -216,7 +217,7 @@ fun ChatScreen(
             when {
                 voice.state == RecordingState.RECORDING -> RecordingBar(
                     elapsedSec = voice.elapsedSec,
-                    onSend = { vm.stopRecordingAndTranscribe { text -> draft = text } },
+                    onSend = { vm.stopRecordingAndTranscribe() },
                     onCancel = { vm.cancelRecording() },
                 )
                 voice.state == RecordingState.TRANSCRIBING -> TranscribingBar()
@@ -733,6 +734,9 @@ private fun Composer(
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
             )
             Spacer(Modifier.width(4.dp))
+            IconButton(onClick = onDictate) {
+                Icon(Icons.Filled.Mic, contentDescription = "Record voice message")
+            }
             SendButton(
                 onSend = onSend,
                 onDictate = onDictate,
@@ -861,7 +865,7 @@ private fun RecordingBar(elapsedSec: Int, onSend: () -> Unit, onCancel: () -> Un
             Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = MaterialTheme.colorScheme.error)
         }
         IconButton(onClick = onSend) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Transcribe voice message")
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send voice message")
         }
     }
 }

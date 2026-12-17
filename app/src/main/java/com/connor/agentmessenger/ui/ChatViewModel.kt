@@ -152,11 +152,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Stop recording and transcribe through the server. The transcript goes
-     * into the composer for review — [onTranscribed] receives it; nothing is
-     * sent until the user confirms.
+     * Stop recording, transcribe through the server, and send the
+     * transcript as the message right away. Connor never proofreads the
+     * transcript, so the old review-in-the-composer step was pure friction.
      */
-    fun stopRecordingAndTranscribe(onTranscribed: (String) -> Unit) {
+    fun stopRecordingAndTranscribe() {
         if (_voice.value.state != RecordingState.RECORDING) return
         timerJob?.cancel()
         timerJob = null
@@ -178,7 +178,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     _voice.update { it.copy(state = RecordingState.IDLE, error = "couldn't transcribe") }
                 } else {
                     _voice.update { VoiceState() }
-                    onTranscribed(text)
+                    sendMessage(text)
                 }
             } catch (e: Exception) {
                 // Upload itself failed -> keep the local file so the user can

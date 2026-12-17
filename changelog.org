@@ -2,6 +2,16 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Mic button in the composer; voice transcripts send immediately (v84)
+<2026-12-16 Wed>
+
+The composer gains a microphone button left of the send button, so a
+voice recording starts with a tap on a visible button instead of only
+the tap-and-hold gesture on send (the hold still works). And when a
+recording stops, its transcript is now sent as the message right away
+instead of landing in the composer for proofreading: the transcripts
+are good enough that the review step was never used.
+
 * Recording timer counts real seconds (v83)
 <2026-12-16 Wed>
 
