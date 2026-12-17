@@ -80,6 +80,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalClipboardManager
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -372,9 +377,11 @@ private fun MessageBubble(
 }
 
 /**
- * Renders an agent reply: image URLs inline as images, other URLs as
- * downloadable file cards, the remaining text as Markdown (headings, lists,
- * code blocks, links, inline formatting). Errors stay plain red text.
+ * Renders an agent reply: image URLs inline as images, URLs pointing at
+ * an actual file as downloadable file cards, and the remaining text as
+ * Markdown (headings, lists, code blocks, links, inline formatting),
+ * where plain web URLs render as ordinary tappable links. Errors stay
+ * plain red text.
  */
 @Composable
 private fun AssistantBubbleContent(
@@ -388,7 +395,28 @@ private fun AssistantBubbleContent(
         SelectableBubbleText(msg.text, color = color)
         return
     }
-    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides color) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val platformUriHandler = LocalUriHandler.current
+    // A link tap with no browser installed (this tablet, until EinkBro
+    // lands) would throw inside the default handler; fall back to copying
+    // the URL, which is usually what the tap wanted anyway.
+    val safeUriHandler = remember(platformUriHandler, clipboard, context) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                try {
+                    platformUriHandler.openUri(uri)
+                } catch (e: Exception) {
+                    clipboard.setText(AnnotatedString(uri))
+                    Toast.makeText(context, "No browser available \u2014 link copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides color,
+        LocalUriHandler provides safeUriHandler,
+    ) {
         Column {
             val segments = remember(msg.id, msg.text) { splitReply(msg.text) }
             segments.forEach { segment ->
@@ -396,7 +424,7 @@ private fun AssistantBubbleContent(
                     is ReplySegment.Text -> if (segment.markdown.isNotBlank()) {
                         SelectionContainer {
                             Markdown(
-                                content = segment.markdown,
+                                content = linkifyBareUrls(segment.markdown),
                                 modifier = Modifier,
                                 // Stock blockQuote component drops all but the first
                                 // paragraph of a multi-paragraph quote; see
@@ -530,36 +558,57 @@ sealed class ReplySegment {
     /** An image URL: rendered inline. */
     data class Image(val url: String) : ReplySegment()
 
-    /** Any other URL: rendered as a file card that downloads on tap. */
+    /** A URL pointing at an actual file: rendered as a file card that downloads on tap. */
     data class File(val url: String, val name: String) : ReplySegment()
 }
 
 private val MD_IMAGE = Regex("!\\[[^\\]]*\\]\\((https?://[^)\\s]+)\\)")
-private val MD_LINK = Regex("\\[[^\\]]+\\]\\((https?://[^)\\s]+)\\)")
+private val MD_LINK = Regex("\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)")
 private val BARE_URL = Regex("https?://[^\\s<>\"')\\]]+")
 private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
+/** Extensions that make a URL an actual downloadable file, not a web page. */
+private val FILE_EXTS = setOf(
+    "apk", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "pdf",
+    "mp3", "m4a", "wav", "ogg", "oga", "flac",
+    "mp4", "m4v", "mkv", "mov", "webm",
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "dmg", "iso", "img",
+)
 
 /**
- * Split a reply into markdown text and URL segments. Markdown images become
- * [ReplySegment.Image], every other URL (bare or markdown-linked) becomes a
- * [ReplySegment.File]; the matched syntax is removed from the text around it.
+ * Split a reply into markdown text and URL segments. Markdown images and
+ * image URLs become [ReplySegment.Image]; URLs pointing at an actual file
+ * (by extension) become [ReplySegment.File]; every other URL stays in the
+ * text, where it renders as an ordinary link. The matched syntax of image
+ * and file URLs is removed from the text around them.
  */
 fun splitReply(text: String): List<ReplySegment> {
-    data class Hit(val range: IntRange, val url: String, val isImage: Boolean)
+    data class Hit(val range: IntRange, val segment: ReplySegment)
 
     val hits = mutableListOf<Hit>()
     MD_IMAGE.findAll(text).forEach { m ->
-        hits.add(Hit(m.range, m.groupValues[1], true))
+        hits.add(Hit(m.range, ReplySegment.Image(m.groupValues[1])))
     }
     MD_LINK.findAll(text).forEach { m ->
-        val url = m.groupValues[1]
-        hits.add(Hit(m.range, url, url.isImageUrl()))
+        val label = m.groupValues[1]
+        val url = m.groupValues[2]
+        when {
+            url.isImageUrl() -> hits.add(Hit(m.range, ReplySegment.Image(url)))
+            url.isFileUrl() -> hits.add(
+                Hit(
+                    m.range,
+                    ReplySegment.File(url, if (label.isBlank() || label == url) urlName(url) else label),
+                ),
+            )
+        }
     }
     BARE_URL.findAll(text).forEach { m ->
         val url = m.value.trimEnd('.', ',', ';', ':', '!', '?')
         // Skip URLs already captured by a markdown construct overlapping this range.
         if (hits.none { it.range.intersects(m.range) }) {
-            hits.add(Hit(m.range, url, url.isImageUrl()))
+            when {
+                url.isImageUrl() -> hits.add(Hit(m.range, ReplySegment.Image(url)))
+                url.isFileUrl() -> hits.add(Hit(m.range, ReplySegment.File(url, urlName(url))))
+            }
         }
     }
     val sorted = hits.sortedBy { it.range.first }
@@ -570,10 +619,7 @@ fun splitReply(text: String): List<ReplySegment> {
         if (hit.range.first > cursor) {
             segments.add(ReplySegment.Text(text.substring(cursor, hit.range.first).trim()))
         }
-        segments.add(
-            if (hit.isImage) ReplySegment.Image(hit.url)
-            else ReplySegment.File(hit.url, urlName(hit.url)),
-        )
+        segments.add(hit.segment)
         cursor = hit.range.last + 1
     }
     if (cursor < text.length) segments.add(ReplySegment.Text(text.substring(cursor).trim()))
@@ -589,11 +635,50 @@ private fun String.isImageUrl(): Boolean {
     return ext in IMAGE_EXTS
 }
 
+private fun String.isFileUrl(): Boolean {
+    val path = substringBefore('?').substringBefore('#')
+    val ext = path.substringAfterLast('.', "").lowercase(Locale.US)
+    return ext in FILE_EXTS
+}
+
 private fun urlName(url: String): String {
     val path = url.substringBefore('?').substringBefore('#')
     val raw = path.substringAfterLast('/')
     val name = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: raw
     return name.ifBlank { path.ifBlank { url } }
+}
+
+/**
+ * Wrap bare web URLs in markdown link syntax so the renderer makes them
+ * tappable links. Code spans stay untouched, and so do URLs already inside
+ * markdown link syntax or an autolink.
+ */
+private fun linkifyBareUrls(markdown: String): String {
+    val code = Regex("```[\\s\\S]*?```|`[^`\\n]*`")
+    val out = StringBuilder()
+    var cursor = 0
+    for (m in code.findAll(markdown)) {
+        out.append(wrapBareUrls(markdown.substring(cursor, m.range.first)))
+        out.append(m.value)
+        cursor = m.range.last + 1
+    }
+    out.append(wrapBareUrls(markdown.substring(cursor)))
+    return out.toString()
+}
+
+private fun wrapBareUrls(text: String): String {
+    val out = StringBuilder()
+    var cursor = 0
+    for (m in BARE_URL.findAll(text)) {
+        val prefix = text.substring(0, m.range.first)
+        if (prefix.endsWith("](") || prefix.endsWith("<")) continue
+        val url = m.value.trimEnd('.', ',', ';', ':', '!', '?')
+        out.append(text, cursor, m.range.first)
+        out.append('[').append(url).append("](").append(url).append(')')
+        cursor = m.range.first + url.length
+    }
+    out.append(text, cursor, text.length)
+    return out.toString()
 }
 
 // -- empty states --------------------------------------------------------------

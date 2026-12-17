@@ -2,6 +2,18 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Web URLs render as links, not download cards (v85)
+<2026-12-16 Wed>
+
+Every URL in a reply used to become a file download card, including
+plain web links like GitHub repo URLs given for Obtainium: tapping one
+downloaded a file named after the last path segment, and the URL text
+could not be copied. Now only URLs pointing at an actual file (by
+extension) become download cards; web URLs stay in the text as
+ordinary links that open on tap, and the text stays selectable so a
+long-press can copy them. A link tap with no browser installed copies
+the URL instead of throwing.
+
 * Mic button in the composer; voice transcripts send immediately (v84)
 <2026-12-16 Wed>
 
