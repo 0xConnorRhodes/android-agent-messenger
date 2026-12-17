@@ -2,6 +2,15 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Send from the repo scope; send-path logging
+<2026-12-16 Wed>
+
+The composer send runs through ChatRepo's own scope instead of the
+ViewModel's, and the send/reply/stream paths carry AgentMessenger-tagged
+debug logs (added while chasing a suspected lost send that turned out
+to be the tablet vendor's background-app cleaner restarting the
+process mid-test).
+
 * Recover an in-flight reply after a process kill; surface poll timeouts (v81)
 <2026-12-16 Wed>
 
