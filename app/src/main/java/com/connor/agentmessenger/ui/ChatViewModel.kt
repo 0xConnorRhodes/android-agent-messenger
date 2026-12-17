@@ -2,6 +2,7 @@ package com.connor.agentmessenger.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -16,6 +17,7 @@ import com.connor.agentmessenger.data.StagedAttachment
 import com.connor.agentmessenger.data.UploadPart
 import com.connor.agentmessenger.data.VoiceState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,6 +114,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     // -- voice recording -------------------------------------------------------
 
+    /** The recording elapsed-time ticker. Cancelled when recording stops;
+     *  a leaked ticker keeps adding to the next recording's counter, which
+     *  is the burst-jump bug this guards against. */
+    private var timerJob: Job? = null
+
     /** Begin recording. Caller must already hold RECORD_AUDIO permission. */
     fun startRecording() {
         if (_voice.value.state != RecordingState.IDLE) return
@@ -127,9 +134,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _voice.update { it.copy(state = RecordingState.RECORDING, elapsedSec = 0, error = null) }
-            while (isActive) {
-                kotlinx.coroutines.delay(1000)
-                _voice.update { it.copy(elapsedSec = it.elapsedSec + 1) }
+            // Elapsed is derived from a monotonic start time, never counted
+            // ticks: a delayed tick self-corrects, and the job handle means
+            // exactly one ticker exists per recording.
+            val startMs = SystemClock.elapsedRealtime()
+            timerJob?.cancel()
+            timerJob = viewModelScope.launch {
+                while (isActive) {
+                    kotlinx.coroutines.delay(250)
+                    val sec = ((SystemClock.elapsedRealtime() - startMs) / 1000).toInt()
+                    _voice.update {
+                        if (it.state == RecordingState.RECORDING) it.copy(elapsedSec = sec) else it
+                    }
+                }
             }
         }
     }
@@ -141,6 +158,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun stopRecordingAndTranscribe(onTranscribed: (String) -> Unit) {
         if (_voice.value.state != RecordingState.RECORDING) return
+        timerJob?.cancel()
+        timerJob = null
         val file = recorder.stop()
         runCatching { RecordingService.stop(getApplication()) }
         _voice.update { it.copy(state = RecordingState.TRANSCRIBING) }
@@ -170,6 +189,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelRecording() {
+        timerJob?.cancel()
+        timerJob = null
         recorder.cancel()
         runCatching { RecordingService.stop(getApplication()) }
         _voice.update { VoiceState() }

@@ -2,6 +2,17 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Recording timer counts real seconds (v83)
+<2026-12-16 Wed>
+
+The elapsed-time loop started by each recording was never cancelled
+when recording stopped, so every later recording gained another
++1-per-second ticker: the counter ran fast and, with the updates
+conflated into single frames, appeared to pause and then jump several
+seconds at once. The ticker is now a tracked job cancelled on stop
+and cancel, and the displayed seconds are derived from a monotonic
+start time instead of counted ticks.
+
 * Send from the repo scope; send-path logging (v82)
 <2026-12-16 Wed>
 
