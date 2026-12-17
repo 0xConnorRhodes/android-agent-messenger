@@ -2,7 +2,7 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
-* Send from the repo scope; send-path logging
+* Send from the repo scope; send-path logging (v82)
 <2026-12-16 Wed>
 
 The composer send runs through ChatRepo's own scope instead of the
