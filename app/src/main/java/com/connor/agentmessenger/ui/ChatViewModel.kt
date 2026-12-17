@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,16 +53,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
+        Log.d("AgentMessenger", "vm.sendMessage: len=%d scopeActive=%s".format(text.length, viewModelScope.isActive))
         val staged = _attachment.value
         _attachment.value = null
+        // The send runs in ChatRepo's own scope, not viewModelScope: the
+        // repo is a process singleton and must not depend on this VM.
+        if (staged == null) {
+            ChatRepo.sendMessage(text, null)
+            return
+        }
         viewModelScope.launch {
-            val attachmentId = staged?.let {
-                try {
-                    readUploadPart(Uri.parse(it.uri))?.let { part -> ChatRepo.uploadAttachment(part) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "attach failed: ${e.message}")
-                    null
-                }
+            val attachmentId = try {
+                readUploadPart(Uri.parse(staged.uri))?.let { ChatRepo.uploadAttachment(it) }
+            } catch (e: Exception) {
+                Log.w(TAG, "attach failed: ${e.message}")
+                null
             }
             ChatRepo.sendMessage(text, attachmentId)
         }

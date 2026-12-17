@@ -164,6 +164,7 @@ object ChatRepo {
      * the composer or the notification's inline reply.
      */
     fun sendMessage(text: String, attachmentId: String? = null) {
+        Log.d(TAG, "sendMessage: len=%d att=%s configured=%s".format(text.length, attachmentId != null, settings.configured))
         if (text.isBlank()) return
         if (!settings.configured) {
             _state.update { it.copy(error = "Server not configured — open Settings") }
@@ -179,10 +180,12 @@ object ChatRepo {
     }
 
     private suspend fun runSend(text: String, attachmentId: String?) {
+        Log.d(TAG, "runSend entered")
         val client = api ?: return
         var attempts = 0
         while (attempts < 3 && kotlinx.coroutines.currentCoroutineContext().isActive) {
             attempts++
+            Log.d(TAG, "runSend attempt=%d".format(attempts))
             when (val outcome = client.send(text, attachmentId)) {
                 is ApiClient.SendOutcome.Reply -> {
                     deliverReply(outcome.text)
@@ -243,6 +246,7 @@ object ChatRepo {
 
     /** Apply a reply that just arrived (from the send response or the stream). */
     private fun deliverReply(text: String) {
+        Log.d(TAG, "deliverReply: len=%d".format(text.length))
         _state.update { it.copy(sending = false, connection = ConnectionState.CONNECTED) }
         if (text.isEmpty()) {
             appendMessage(
@@ -321,6 +325,7 @@ object ChatRepo {
     }
 
     private fun onStreamEvent(event: ApiClient.StreamEvent) {
+        Log.d(TAG, "stream event role=%s len=%d".format(event.role, event.text.length))
         val id = event.messageId
         if (id != null) {
             synchronized(seenStreamIds) {

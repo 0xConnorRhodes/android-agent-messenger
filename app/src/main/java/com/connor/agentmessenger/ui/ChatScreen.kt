@@ -227,6 +227,7 @@ fun ChatScreen(
                     onAttach = { pickFile.launch("*/*") },
                     onRemoveAttachment = { vm.removeAttachment() },
                     onSend = {
+                        android.util.Log.d("AgentMessenger", "composer onSend: draftLen=%d".format(draft.length))
                         if (draft.isNotBlank()) {
                             val msg = draft
                             draft = ""
