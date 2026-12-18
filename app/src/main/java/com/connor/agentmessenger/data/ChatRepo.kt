@@ -50,9 +50,11 @@ object ChatRepo {
     private const val TAG = "AgentMessenger"
 
     /** Who the main chat is with (display name). */
-    const val CONTACT_NAME = "Winter"
+    const val CONTACT_NAME = "Agent"
 
-    /** Stable conversation key for notifications/deep links. */
+    /** Stable conversation key for notifications/deep links. The value
+     *  predates the generic agent naming; changing it would orphan the
+     *  existing notification, shortcut, and deep-link identity. */
     const val CONTACT_ID = "winter"
 
     private lateinit var appContext: Context

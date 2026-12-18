@@ -2,8 +2,13 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* The chat contact is labeled Agent
+
+Generic naming: the conversation is with your agent, whoever that
+is configured to be. The stable conversation key is unchanged, so
+notifications and shortcuts keep their identity.
+
 * Web URLs render as links, not download cards (v85)
-<2026-12-16 Wed>
 
 Every URL in a reply used to become a file download card, including
 plain web links like GitHub repo URLs given for Obtainium: tapping one
@@ -15,7 +20,6 @@ long-press can copy them. A link tap with no browser installed copies
 the URL instead of throwing.
 
 * Mic button in the composer; voice transcripts send immediately (v84)
-<2026-12-16 Wed>
 
 The composer gains a microphone button left of the send button, so a
 voice recording starts with a tap on a visible button instead of only
@@ -25,7 +29,6 @@ instead of landing in the composer for proofreading: the transcripts
 are good enough that the review step was never used.
 
 * Recording timer counts real seconds (v83)
-<2026-12-16 Wed>
 
 The elapsed-time loop started by each recording was never cancelled
 when recording stopped, so every later recording gained another
@@ -36,7 +39,6 @@ and cancel, and the displayed seconds are derived from a monotonic
 start time instead of counted ticks.
 
 * Send from the repo scope; send-path logging (v82)
-<2026-12-16 Wed>
 
 The composer send runs through ChatRepo's own scope instead of the
 ViewModel's, and the send/reply/stream paths carry AgentMessenger-tagged
@@ -45,7 +47,6 @@ to be the tablet vendor's background-app cleaner restarting the
 process mid-test).
 
 * Recover an in-flight reply after a process kill; surface poll timeouts (v81)
-<2026-12-16 Wed>
 
 A Doze kill mid-poll left an unanswered send sitting in the history on
 relaunch. Startup now polls /api/pending for three minutes when the
@@ -54,7 +55,6 @@ past the request), and a poll that times out surfaces an error instead
 of leaving the typing indicator up forever.
 
 * Trim sends; drop stream user echoes that match our own recent sends (v80)
-<2026-12-16 Wed>
 
 A draft with a leading space made the endpoint's exact-text echo
 suppression miss: the trimmed display_text came back on the stream as
@@ -63,7 +63,6 @@ now, and the app drops stream user messages equal to one of its own
 recent sends (same window it uses to dedupe replies).
 
 * Client for the main-chat endpoint: send/poll engine, SSE stream, Settings (v79)
-<2026-12-16 Wed>
 
 The throwing stub ApiClient is replaced with the real client for the
 the agent-messenger endpoint, and the archived
@@ -92,7 +91,6 @@ multi-agent UI is reworked onto the single main chat:
   server can drive the UI; release builds keep the strict ban.
 
 * Seed: the app UI, backend stripped
-<2026-12-16 Wed>
 
 The repo's first commit: the archived app's UI, UX and resources
 (the Compose screens, the ViewModel states, markdown reply

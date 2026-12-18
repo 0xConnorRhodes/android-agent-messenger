@@ -128,6 +128,7 @@ object ReplyNotifier {
     /** Stable notification id (one conversation). */
     fun notificationId(): Int = abs(CONTACT_ID.hashCode())
 
+    // Matches ChatRepo.CONTACT_ID; the value is a stable identity, kept as is.
     private const val CONTACT_ID = "winter"
 
     private fun postMessage(
