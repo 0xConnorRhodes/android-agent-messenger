@@ -82,5 +82,18 @@
                 <action android:name="com.connor.agentmessenger.action.REPLY" />
             </intent-filter>
         </receiver>
+
+        <!-- Content URIs for the file card's Open action on API < 29 (the
+             pre-MediaStore-Downloads path): the saved file in shared
+             Downloads, shared read-only with the chosen viewer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

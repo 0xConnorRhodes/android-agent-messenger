@@ -11,6 +11,7 @@ import com.connor.agentmessenger.data.ChatMessage
 import com.connor.agentmessenger.data.ChatRepo
 import com.connor.agentmessenger.data.ChatState
 import com.connor.agentmessenger.data.DownloadState
+import com.connor.agentmessenger.data.FileMeta
 import com.connor.agentmessenger.data.RecordingState
 import com.connor.agentmessenger.data.RecordingService
 import com.connor.agentmessenger.data.StagedAttachment
@@ -50,6 +51,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val chat: StateFlow<ChatState> = ChatRepo.state
     val downloads: StateFlow<Map<String, DownloadState>> = ChatRepo.downloads
+    val fileMeta: StateFlow<Map<String, FileMeta>> = ChatRepo.fileMeta
+
+    /** Bumped on every send queued from this app; the chat screen watches it
+     *  to force the scroll to the newest message. */
+    val sendEpoch: StateFlow<Long> = ChatRepo.sendEpoch
 
     // -- composer ------------------------------------------------------------
 
@@ -205,6 +211,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun startDownload(url: String, name: String) = ChatRepo.startDownload(url, name)
 
     fun downloadFor(url: String): DownloadState? = ChatRepo.downloadState(url)
+
+    /** Fire the once-per-URL HEAD probe a file card shows type/size from. */
+    fun probeFileMeta(url: String) = ChatRepo.probeFileMeta(url)
 
     /** Reconnect after Settings saved new values. */
     fun onSettingsSaved() = ChatRepo.onSettingsSaved()

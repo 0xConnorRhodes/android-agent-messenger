@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,12 +32,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
@@ -58,6 +62,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -70,6 +75,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +86,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.LocalUriHandler
@@ -90,6 +97,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -98,12 +106,19 @@ import com.connor.agentmessenger.data.ChatMessage
 import com.connor.agentmessenger.data.ChatRepo
 import com.connor.agentmessenger.data.ConnectionState
 import com.connor.agentmessenger.data.DownloadState
+import com.connor.agentmessenger.data.FileMeta
 import com.connor.agentmessenger.data.RecordingState
 import com.connor.agentmessenger.data.StagedAttachment
+import com.connor.agentmessenger.data.humanBytes
 import com.connor.agentmessenger.notifications.AppVisibility
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
 import java.util.Locale
@@ -123,12 +138,13 @@ fun ChatScreen(
     val voice by vm.voice.collectAsStateWithLifecycle()
     val attachment by vm.attachment.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
+    val fileMeta by vm.fileMeta.collectAsStateWithLifecycle()
+    val sendEpoch by vm.sendEpoch.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var draft by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
 
     // Presence bookkeeping so reply notifications stay quiet while the
     // thread is open and visible.
@@ -154,23 +170,6 @@ fun ChatScreen(
         else requestMic.launch(
             arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         )
-    }
-
-    // Auto-scroll to the newest message only when already near the bottom
-    // (or on first paint), so reading history mid-conversation isn't yanked.
-    var initialized by remember { mutableStateOf(false) }
-    LaunchedEffect(chat.messages.size, chat.sending) {
-        if (chat.messages.isEmpty()) return@LaunchedEffect
-        val last = chat.messages.size - 1
-        if (!initialized) {
-            initialized = true
-            listState.scrollToItem(last)
-            return@LaunchedEffect
-        }
-        val info = listState.layoutInfo
-        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-        val nearBottom = lastVisible >= info.totalItemsCount - 2 || lastVisible >= last
-        if (nearBottom) listState.animateScrollToItem(last)
     }
 
     Scaffold(
@@ -254,34 +253,18 @@ fun ChatScreen(
                 chat.messages.isEmpty() && chat.connection == ConnectionState.NOT_CONFIGURED ->
                     NotConfiguredState(onOpenSettings)
                 chat.messages.isEmpty() -> EmptyThread(chat.error)
-                else -> {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 12.dp,
-                            vertical = 12.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(chat.messages, key = { it.id }) { msg ->
-                            MessageBubble(msg, downloads, vm)
-                        }
-                        if (chat.sending) {
-                            item { TypingIndicator() }
-                        }
-                        chat.error?.let { err ->
-                            item {
-                                Text(
-                                    err,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+                else -> ChatThread(
+                    messages = chat.messages,
+                    sending = chat.sending,
+                    error = chat.error,
+                    downloads = downloads,
+                    fileMeta = fileMeta,
+                    sendEpoch = sendEpoch,
+                    onDownload = { url, name -> vm.startDownload(url, name) },
+                    onProbe = { url -> vm.probeFileMeta(url) },
+                    onOpenSaved = { state -> openSavedFile(context, state) },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }
@@ -301,6 +284,230 @@ fun ChatScreen(
                 TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
             },
         )
+    }
+}
+
+// -- the thread: rendering + scroll -----------------------------------------
+
+/**
+ * The message list and its scroll controller. Owns the pinned/follow logic
+ * (decisions in [ChatScrollTracker]):
+ *
+ *  - a send queued from this app (the send epoch bumps) always lands the
+ *    view on the newest message, even out of reading history;
+ *  - while pinned, arrivals (replies, other surfaces' messages) and the
+ *    typing indicator keep the view on the newest message;
+ *  - a user drag/fling upward unpins, and nothing scrolls until they come
+ *    back (or the "Latest" chip, or a new send);
+ *  - keyboard/rotation/fold relayouts re-pin only while pinned.
+ */
+@Composable
+internal fun ChatThread(
+    messages: List<ChatMessage>,
+    sending: Boolean,
+    error: String?,
+    downloads: Map<String, DownloadState>,
+    fileMeta: Map<String, FileMeta>,
+    sendEpoch: Long,
+    onDownload: (url: String, name: String) -> Unit,
+    onProbe: (url: String) -> Unit,
+    onOpenSaved: (DownloadState) -> Unit,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+) {
+    val tracker = remember { ChatScrollTracker() }
+    // Mirror of tracker decisions (plus saved across process death, so a
+    // restored mid-history position is not yanked to the bottom).
+    var pinned by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    // The long-lived collectors below must see the CURRENT message list, not
+    // the one captured when their LaunchedEffect first ran.
+    val currentMessages by androidx.compose.runtime.rememberUpdatedState(messages)
+    // One follow-scroll at a time; restarted (never stacked) on new events.
+    // Lives in a scope outside the LaunchedEffects so a key-change restart
+    // does not cancel an in-flight follow.
+    val scrollJob = remember { mutableStateOf<Job?>(null) }
+
+    fun follow(messageCount: Int, animated: Boolean) {
+        scrollJob.value?.cancel()
+        scrollJob.value = scope.launch {
+            listState.snapToChatBottom(messageCount, animated)
+        }
+    }
+
+    // User drags set a flag; it stays set until the scroll fully settles,
+    // so the settle pass below recomputes pinned only for genuine user
+    // scrolls — our own animated follow never unpins. (Drag Stop/Cancel
+    // fire at finger-up, but the fling settles later; clearing there would
+    // miss the settle for every drag.)
+    val userDragging = remember { mutableStateOf(false) }
+    LaunchedEffect(listState.interactionSource) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> userDragging.value = true
+                else -> {}
+            }
+        }
+    }
+
+    // Settle pass: when scrolling stops after a user gesture, pin/unpin from
+    // where the finger (or fling) ended.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .filter { !it }
+            .drop(1) // the initial "idle" emission
+            .collect {
+                if (userDragging.value) {
+                    userDragging.value = false
+                    val step = tracker.onUserScrollSettled(
+                        isChatListAtBottom(listState, currentMessages.size),
+                    )
+                    pinned = step.pinned
+                }
+            }
+    }
+
+    // The send epoch: a send queued anywhere in the app forces the next
+    // applied layout to the bottom (Sending always returns to the bottom).
+    LaunchedEffect(sendEpoch) {
+        if (sendEpoch > 0) tracker.onSendQueued()
+    }
+
+    // Arrivals, typing indicator, first paint.
+    LaunchedEffect(messages.size, sending, error) {
+        // Wait for the layout that includes the new items so the decision
+        // never reads a stale viewport (the old code's scroll-eating race).
+        if (messages.isNotEmpty()) {
+            snapshotFlow { listState.layoutInfo.totalItemsCount }
+                .first { it >= messages.size }
+        }
+        val step = tracker.onItemsApplied(messages.size, pinned)
+        pinned = step.pinned
+        when (step.action) {
+            ScrollAction.INSTANT -> follow(messages.size, animated = false)
+            ScrollAction.ANIMATED -> follow(messages.size, animated = true)
+            ScrollAction.NONE -> {
+                val typing = tracker.onTypingIndicator(sending, pinned)
+                pinned = typing.pinned
+                if (typing.action == ScrollAction.ANIMATED) {
+                    follow(messages.size, animated = true)
+                }
+            }
+        }
+    }
+
+    // Viewport resizes (keyboard open/close, rotation, fold): keep the
+    // pinned view on the newest message through the relayout.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.viewportSize.height }
+            .distinctUntilChanged()
+            .drop(1) // the initial size
+            .collect {
+                val step = tracker.onViewportResized(
+                    isChatListAtBottom(listState, currentMessages.size),
+                    pinned,
+                )
+                pinned = step.pinned
+                if (step.action == ScrollAction.INSTANT) {
+                    follow(currentMessages.size, animated = false)
+                }
+            }
+    }
+
+    Box(modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("chatList"),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = 12.dp,
+                vertical = 12.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(messages, key = { it.id }) { msg ->
+                MessageBubble(msg, downloads, fileMeta, onDownload, onProbe, onOpenSaved)
+            }
+            if (sending) {
+                item { TypingIndicator() }
+            }
+            error?.let { err ->
+                item {
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            }
+        }
+        if (!pinned && messages.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+                    .clickable {
+                        pinned = true
+                        follow(messages.size, animated = false)
+                    },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Latest",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Open a downloaded file with whatever app handles its type: a VIEW chooser
+ * over the saved content URI. Failures surface raw (the chooser class or
+ * message in a toast) instead of a crash.
+ */
+internal fun openSavedFile(context: android.content.Context, state: DownloadState) {
+    val uri = state.savedUri?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+    if (uri == null) {
+        android.widget.Toast.makeText(
+            context,
+            "File not available: no saved location recorded",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+        return
+    }
+    val type = fileCardType(state.name, null)
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+        .setDataAndType(uri, type)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(
+            android.content.Intent.createChooser(intent, "Open ${state.name}"),
+        )
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(
+            context,
+            "Open failed: $e",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
     }
 }
 
@@ -327,12 +534,18 @@ private fun SelectableBubbleText(
     }
 }
 
-/** The URL-shaped content of a message, for download-state lookup. */
+/**
+ * Renders one message: user/assistant/system bubbles. Assistant replies get
+ * [AssistantBubbleContent]; user messages are plain selectable text.
+ */
 @Composable
 private fun MessageBubble(
     msg: ChatMessage,
     downloads: Map<String, DownloadState>,
-    vm: ChatViewModel,
+    fileMeta: Map<String, FileMeta>,
+    onDownload: (url: String, name: String) -> Unit,
+    onProbe: (url: String) -> Unit,
+    onOpenSaved: (DownloadState) -> Unit,
 ) {
     val maxBubbleWidth = LocalConfiguration.current.screenWidthDp.dp * 0.8f
     when (msg.role) {
@@ -355,7 +568,7 @@ private fun MessageBubble(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                AssistantBubbleContent(msg, downloads, vm)
+                AssistantBubbleContent(msg, downloads, fileMeta, onDownload, onProbe, onOpenSaved)
             }
         }
         else -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -378,7 +591,9 @@ private fun MessageBubble(
 
 /**
  * Renders an agent reply: image URLs inline as images, URLs pointing at
- * an actual file as downloadable file cards, and the remaining text as
+ * an actual file as a visible file card (filename, type, size when the
+ * server names them; tap to download into shared Downloads; Open for the
+ * saved file; raw failure text on errors), and the remaining text as
  * Markdown (headings, lists, code blocks, links, inline formatting),
  * where plain web URLs render as ordinary tappable links. Errors stay
  * plain red text.
@@ -387,7 +602,10 @@ private fun MessageBubble(
 private fun AssistantBubbleContent(
     msg: ChatMessage,
     downloads: Map<String, DownloadState>,
-    vm: ChatViewModel,
+    fileMeta: Map<String, FileMeta>,
+    onDownload: (url: String, name: String) -> Unit,
+    onProbe: (url: String) -> Unit,
+    onOpenSaved: (DownloadState) -> Unit,
 ) {
     val color = if (msg.error) MaterialTheme.colorScheme.error
     else MaterialTheme.colorScheme.onSurface
@@ -435,10 +653,24 @@ private fun AssistantBubbleContent(
                             )
                         }
                     }
-                    is ReplySegment.Image -> InlineImage(segment.url)
-                    is ReplySegment.File -> FileCard(segment.url, segment.name, downloads[segment.url]) {
-                        vm.startDownload(segment.url, segment.name)
-                    }
+                    is ReplySegment.Image -> InlineImage(
+                        segment.url,
+                        downloads[segment.url],
+                        fileMeta[segment.url],
+                        onDownload,
+                        onProbe,
+                        onOpenSaved,
+                    )
+                    is ReplySegment.File -> FileCard(
+                        url = segment.url,
+                        name = segment.name,
+                        download = downloads[segment.url],
+                        meta = fileMeta[segment.url],
+                        onProbe = onProbe,
+                        onDownload = { onDownload(segment.url, segment.name) },
+                        onOpen = downloads[segment.url]?.takeIf { it.savedUri != null }
+                            ?.let { saved -> { onOpenSaved(saved) } },
+                    )
                 }
             }
         }
@@ -446,10 +678,27 @@ private fun AssistantBubbleContent(
 }
 
 @Composable
-private fun InlineImage(url: String) {
+private fun InlineImage(
+    url: String,
+    download: DownloadState?,
+    meta: FileMeta?,
+    onDownload: (url: String, name: String) -> Unit,
+    onProbe: (url: String) -> Unit,
+    onOpenSaved: (DownloadState) -> Unit,
+) {
     var failed by remember(url) { mutableStateOf(false) }
     if (failed) {
-        FileCard(url, urlName(url), null, onDownload = {})
+        // The URL claimed to be an image but refused to render: fall back to
+        // a working file card (the old fallback downloaded nothing).
+        FileCard(
+            url = url,
+            name = urlName(url),
+            download = download,
+            meta = meta,
+            onProbe = onProbe,
+            onDownload = { onDownload(url, urlName(url)) },
+            onOpen = download?.takeIf { it.savedUri != null }?.let { saved -> { onOpenSaved(saved) } },
+        )
         return
     }
     SubcomposeAsyncImage(
@@ -480,9 +729,16 @@ private fun FileCard(
     url: String,
     name: String,
     download: DownloadState?,
+    meta: FileMeta?,
+    onProbe: (url: String) -> Unit,
     onDownload: () -> Unit,
+    onOpen: (() -> Unit)? = null,
 ) {
+    // One HEAD probe per URL, on first render: fills the type/size line.
+    LaunchedEffect(url) { onProbe(url) }
     val state = download
+    val typeLabel = fileCardType(name, meta)
+    val sizeLabel = meta?.sizeBytes?.takeIf { it >= 0 }?.let { humanBytes(it) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -523,26 +779,64 @@ private fun FileCard(
                 name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            val statusLine = when (state?.status) {
-                DownloadState.Status.DOWNLOADING -> "Downloading ${state.progress}%"
-                DownloadState.Status.DONE -> state.savedTo?.let { "Saved to $it" } ?: "Downloaded"
-                DownloadState.Status.FAILED -> state.error?.let { "Failed — tap to retry" } ?: "Failed — tap to retry"
-                else -> "Tap to download"
-            }
             Text(
-                statusLine,
+                listOfNotNull(typeLabel, sizeLabel).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
-            if (state?.status == DownloadState.Status.DOWNLOADING) {
-                LinearProgressIndicator(
-                    progress = { (state.progress ?: 0) / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
+            when (state?.status) {
+                DownloadState.Status.DOWNLOADING -> {
+                    Text(
+                        "Downloading ${state.progress}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                    LinearProgressIndicator(
+                        progress = { (state.progress ?: 0) / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    )
+                }
+                DownloadState.Status.DONE -> Text(
+                    state.savedTo?.let { "Saved to $it" } ?: "Downloaded",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 )
+                DownloadState.Status.FAILED -> {
+                    // Raw failure text: exactly what the server/network said.
+                    state.error?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(
+                        "Tap to retry",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+                else -> Text(
+                    "Tap to download",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                )
+            }
+        }
+        if (state?.status == DownloadState.Status.DONE && onOpen != null) {
+            TextButton(onClick = onOpen) {
+                Icon(
+                    Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("Open")
             }
         }
     }
@@ -566,12 +860,22 @@ private val MD_IMAGE = Regex("!\\[[^\\]]*\\]\\((https?://[^)\\s]+)\\)")
 private val MD_LINK = Regex("\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)")
 private val BARE_URL = Regex("https?://[^\\s<>\"')\\]]+")
 private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
-/** Extensions that make a URL an actual downloadable file, not a web page. */
+/** Extensions that make a URL an actual downloadable file, not a web page:
+ *  archives, media, documents, and data/code/text files (json included —
+ *  the notes-settings blob case). Web pages (html/php/asp…) stay links. */
 private val FILE_EXTS = setOf(
     "apk", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "pdf",
     "mp3", "m4a", "wav", "ogg", "oga", "flac",
     "mp4", "m4v", "mkv", "mov", "webm",
     "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "dmg", "iso", "img",
+    "json", "jsonl", "ndjson", "txt", "text", "log", "csv", "tsv",
+    "md", "markdown", "org", "rst", "yaml", "yml", "xml", "toml", "ini",
+    "conf", "cfg", "properties", "plist", "env", "sql",
+    "py", "kt", "kts", "java", "js", "mjs", "cjs", "ts", "tsx", "jsx",
+    "c", "h", "cpp", "hpp", "rs", "go", "rb", "sh", "bash", "zsh", "fish",
+    "ps1", "bat", "nix", "ipynb", "lua", "r",
+    "jar", "deb", "rpm", "ttf", "otf", "woff", "woff2",
+    "eml", "ics", "vcf", "srt", "vtt",
 )
 
 /**

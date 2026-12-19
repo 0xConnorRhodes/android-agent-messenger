@@ -74,6 +74,19 @@ object ChatRepo {
     private val _downloads = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val downloads: StateFlow<Map<String, DownloadState>> = _downloads.asStateFlow()
 
+    /** HEAD-probe results for reply file links, keyed by URL. Lazily filled
+     *  by [probeFileMeta] when a file card first renders. */
+    private val _fileMeta = MutableStateFlow<Map<String, FileMeta>>(emptyMap())
+    val fileMeta: StateFlow<Map<String, FileMeta>> = _fileMeta.asStateFlow()
+    private val probing = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Bumped every time THIS app queues a send (composer, voice transcript,
+    *  notification reply). The chat screen watches it to force the scroll to
+    *  the newest message — sending always returns to the bottom, even when
+    *  the user was reading history. */
+    private val _sendEpoch = MutableStateFlow(0L)
+    val sendEpoch: StateFlow<Long> = _sendEpoch.asStateFlow()
+
     private var api: ApiClient? = null
     private var streamJob: Job? = null
     private var sendJob: Job? = null
@@ -177,6 +190,7 @@ object ChatRepo {
         synchronized(recentSends) { recentSends[trimmed] = System.currentTimeMillis() }
         appendMessage(ChatMessage(uuid(), "user", trimmed, System.currentTimeMillis()))
         _state.update { it.copy(sending = true, error = null) }
+        _sendEpoch.update { it + 1 }
         sendJob?.cancel()
         sendJob = scope.launch { runSend(trimmed, attachmentId) }
     }
@@ -371,6 +385,23 @@ object ChatRepo {
 
     fun downloadState(url: String): DownloadState? = _downloads.value[url]
 
+    /** One best-effort HEAD probe per URL, fired when a file card renders.
+    *  Failures land as an empty [FileMeta] (no retry): the card shows the
+    *  filename and a guessed type without size. */
+    fun probeFileMeta(url: String) {
+        if (_fileMeta.value.containsKey(url)) return
+        if (!probing.add(url)) return
+        scope.launch {
+            val meta = try {
+                api?.probe(url) ?: FileMeta()
+            } catch (e: Exception) {
+                FileMeta()
+            }
+            _fileMeta.update { it + (url to meta) }
+            probing.remove(url)
+        }
+    }
+
     /** Download a reply's file link into shared storage (Downloads). */
     fun startDownload(url: String, name: String) {
         val current = _downloads.value[url]
@@ -389,7 +420,10 @@ object ChatRepo {
                 val saved = publishToDownloads(staged, name, bytes)
                 staged.delete()
                 _downloads.update {
-                    it + (url to DownloadState(url, name, DownloadState.Status.DONE, 100, savedTo = saved))
+                    it + (url to DownloadState(
+                        url, name, DownloadState.Status.DONE, 100,
+                        savedTo = saved?.displayPath, savedUri = saved?.uri,
+                    ))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "download failed %s: %s".format(url, e.message))
@@ -401,14 +435,14 @@ object ChatRepo {
     }
 
     /** Move the staged file into the shared Downloads collection. */
-    private fun publishToDownloads(staged: File, name: String, @Suppress("UNUSED_PARAMETER") bytes: Long): String? {
+    private fun publishToDownloads(staged: File, name: String, @Suppress("UNUSED_PARAMETER") bytes: Long): PublishedFile? {
         return runCatching {
             val resolver = appContext.contentResolver
             val safeName = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "attachment" }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = android.content.ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, guessMime(safeName))
+                    put(MediaStore.Downloads.MIME_TYPE, mimeForName(safeName))
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -419,7 +453,7 @@ object ChatRepo {
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                "Downloads/$safeName"
+                PublishedFile("Downloads/$safeName", uri.toString())
             } else {
                 val dir = File(
                     android.os.Environment.getExternalStoragePublicDirectory(
@@ -439,24 +473,15 @@ object ChatRepo {
                     i++
                 }
                 staged.copyTo(target, overwrite = true)
-                target.absolutePath
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    appContext, "${appContext.packageName}.fileprovider", target,
+                )
+                PublishedFile(target.absolutePath, uri.toString())
             }
         }.getOrElse {
             Log.w(TAG, "publish to Downloads failed: ${it.message}")
             null
         }
-    }
-
-    private fun guessMime(name: String): String {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        return mapOf(
-            "pdf" to "application/pdf", "zip" to "application/zip",
-            "txt" to "text/plain", "csv" to "text/csv",
-            "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg",
-            "gif" to "image/gif", "webp" to "image/webp",
-            "mp3" to "audio/mpeg", "wav" to "audio/wav", "mp4" to "video/mp4",
-            "webm" to "video/webm", "md" to "text/markdown", "json" to "application/json",
-        )[ext] ?: "application/octet-stream"
     }
 
     private fun uuid(): String = UUID.randomUUID().toString()
