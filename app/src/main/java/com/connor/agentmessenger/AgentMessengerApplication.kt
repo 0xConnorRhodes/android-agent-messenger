@@ -9,6 +9,14 @@ import com.connor.agentmessenger.notifications.AppVisibility
 import com.connor.agentmessenger.notifications.ReplyNotifier
 
 class AgentMessengerApplication : Application() {
+
+    companion object {
+        /** A settings bundle opened from outside (the synced settings
+         *  folder): MainActivity captures the VIEW intent here, the
+         *  chat root opens the settings form, and the import section
+         *  takes the file with one approval tap, then this clears. */
+        val pendingImportUri = androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
     override fun onCreate() {
         super.onCreate()
         // Keep startup light: one store read, one notification channel, one

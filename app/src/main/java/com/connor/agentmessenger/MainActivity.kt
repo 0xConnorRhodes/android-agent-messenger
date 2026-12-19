@@ -15,6 +15,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // A settings bundle opened from the synced settings folder (a
+        // VIEW intent for a JSON file): park it for the app state, and
+        // the chat root opens the settings form with the file
+        // preloaded for the one approval tap.
+        if (intent?.action == android.content.Intent.ACTION_VIEW &&
+            intent.type == "application/json"
+        ) {
+            intent.data?.let {
+                AgentMessengerApplication.pendingImportUri.value = it.toString()
+            }
+        }
         setContent {
             AgentMessengerTheme {
                 AgentMessengerApp()

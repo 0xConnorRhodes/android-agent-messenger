@@ -43,6 +43,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Settings import: a settings bundle (JSON) opened from the
+                 synced settings folder routes here; the settings screen's
+                 import section offers one approval tap before anything
+                 is written. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
             <!-- Deep link target for the conversation notification: tapping
                  opens the (single) chat. singleTask routes a re-launch through
                  onNewIntent so a warm app also comes forward. -->

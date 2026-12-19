@@ -1,0 +1,212 @@
+package com.connor.agentmessenger.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.connor.agentmessenger.data.ConnectionTest
+import com.connor.agentmessenger.data.InvalidBundleException
+import com.connor.agentmessenger.data.SettingsImport
+import com.connor.agentmessenger.data.SettingsStore
+import com.connor.agentmessenger.data.WrongAppException
+import kotlinx.coroutines.launch
+
+/**
+ * Settings import: pick (or be handed) a settings bundle from the
+ * synced settings folder, see which fields it fills, approve once,
+ * and the values land through the same store save the settings
+ * screen uses (the bearer token Keystore-encrypted through it). The
+ * server is then probed and the raw outcome shown.
+ *
+ * Values are never displayed: the summary names fields, the result
+ * names the section. One approval tap stands between the file and
+ * the store, and a bundle addressed to another app is refused
+ * outright.
+ */
+@Composable
+fun ImportSection(
+    settingsStore: SettingsStore,
+    pendingUri: String? = null,
+    onApplied: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var bundleText by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var applied by remember { mutableStateOf<List<String>?>(null) }
+    var probe by remember { mutableStateOf<String?>(null) }
+
+    fun loadBundle(uri: Uri) {
+        scope.launch {
+            try {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.use { it.readText() }
+                        ?: throw InvalidBundleException("Could not read the selected file.")
+                }
+                SettingsImport.parse(text) // validate first
+                bundleText = text
+                error = null
+                applied = null
+                probe = null
+            } catch (e: WrongAppException) {
+                bundleText = null
+                applied = null
+                probe = null
+                error = e.message
+            } catch (e: Exception) {
+                bundleText = null
+                applied = null
+                probe = null
+                error = e.message ?: e.toString()
+            }
+        }
+    }
+
+    // A bundle opened from outside (the synced folder's file browser →
+    // open with this app) arrives as the pending Uri; take it once.
+    LaunchedEffect(pendingUri) {
+        if (!pendingUri.isNullOrBlank()) {
+            loadBundle(Uri.parse(pendingUri))
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) loadBundle(uri) }
+
+    Text("Import settings", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Fill the server settings from a settings file in your synced " +
+            "folder. You approve what it changes before anything is written.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+
+    val bundle = bundleText?.let {
+        try { SettingsImport.parse(it) } catch (_: Exception) { null }
+    }
+
+    if (bundle == null && error == null && applied == null) {
+        Text(
+            "Choose settings file",
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clickable {
+                    picker.launch(
+                        arrayOf("application/json", "text/plain", "application/octet-stream")
+                    )
+                }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+        )
+    }
+
+    bundle?.let { parsed ->
+        Spacer(Modifier.height(4.dp))
+        val sections = parsed.fields.mapNotNull { SettingsImport.FIELD_SECTIONS[it.key] }
+            .distinct()
+        if (sections.isNotEmpty()) {
+            Text(
+                "Fills: " + sections.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val skipped = parsed.fields.keys.filter { it !in SettingsImport.FIELD_SECTIONS }
+            if (skipped.isNotEmpty()) {
+                Text(
+                    "Not used by this app: " + skipped.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Text(
+                "No fields this app uses.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                if (applied != null) return@Button
+                scope.launch {
+                    applied = SettingsImport.apply(parsed, settingsStore)
+                    probe = ConnectionTest.server(
+                        settingsStore.serverUrl.value,
+                        settingsStore.token.value,
+                    )
+                    bundleText = null
+                    onApplied()
+                }
+            },
+            enabled = applied == null && sections.isNotEmpty(),
+        ) { Text(if (applied != null) "Imported" else "Import") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = {
+            bundleText = null
+            error = null
+        }) { Text("Cancel") }
+    }
+
+    error?.let { message ->
+        Spacer(Modifier.height(4.dp))
+        Text(
+            message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+
+    applied?.let { names ->
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (names.isEmpty()) "Imported. No fields this app uses."
+            else "Imported: " + names.joinToString(", "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        probe?.let {
+            Text(
+                "Server: " + it.replace("\n", " | "),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = if (it.startsWith("OK")) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Choose another settings file",
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clickable {
+                    picker.launch(
+                        arrayOf("application/json", "text/plain", "application/octet-stream")
+                    )
+                }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+        )
+    }
+}

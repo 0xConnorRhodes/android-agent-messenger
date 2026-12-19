@@ -2,6 +2,28 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* Settings import and Test connection for the server settings
+
+First setup no longer means typing the server URL and bearer token by
+hand. The settings screen gains an Import settings section: pick a
+settings bundle file from the synced folder (or open one straight
+from the folder browser, which routes into the app as a VIEW intent
+and opens the settings form with the file preloaded), see which
+fields it fills, approve once, and every value lands through the same
+store save the settings form uses - the bearer token
+Keystore-encrypted exactly as if typed. The server is then probed and
+the raw outcome shown verbatim - the same request the new Test
+connection button makes (a read of the pending list with the
+configured token).
+
+Values are never displayed anywhere in the flow: the summary names
+fields, the result names the section. A bundle addressed to another
+app is refused by name before any approval is offered, a malformed
+file shows the raw parse error, and unknown fields are reported as
+unused rather than silently dropped. The bundle format is generic
+across apps: JSON with the app id, a format version, and simple
+scalar fields keyed by stable names.
+
 * The chat contact is labeled Agent
 
 Generic naming: the conversation is with your agent, whoever that

@@ -51,6 +51,12 @@ fun machineConfigPath(key: String): File {
 val debugKeystore = machineConfigPath("agentmessenger.debugKeystore")
 
 android {
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+        }
+    }
     namespace = "com.connor.agentmessenger"
     compileSdk = 35
     buildToolsVersion = "35.0.0"
@@ -132,4 +138,13 @@ dependencies {
 
     // Inline image rendering for image URLs in replies.
     implementation("io.coil-kt:coil-compose:2.7.0")
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.15.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    testImplementation("org.json:json:20240303")
 }

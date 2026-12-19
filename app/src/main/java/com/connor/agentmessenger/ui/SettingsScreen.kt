@@ -50,8 +50,11 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     vm: ChatViewModel,
     onBack: () -> Unit,
+    pendingImportUri: String? = null,
+    settingsStore: com.connor.agentmessenger.data.SettingsStore? = null,
+    onImportConsumed: () -> Unit = {},
 ) {
-    val savedUrl by vm.settings.serverUrl.collectAsStateWithLifecycle()
+    var savedUrl by remember { mutableStateOf(vm.settings.serverUrl.value) }
     val scope = rememberCoroutineScope()
 
     var url by remember { mutableStateOf(savedUrl) }
@@ -81,6 +84,13 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
+            // Settings import: a bundle from the synced folder, one
+            // approval tap, then the probe reports the raw outcome.
+            ImportSection(
+                settingsStore = settingsStore ?: vm.settings,
+                pendingUri = pendingImportUri,
+                onApplied = { savedUrl = vm.settings.serverUrl.value },
+            )
             Spacer(Modifier.height(8.dp))
             Text(
                 "Server connection",

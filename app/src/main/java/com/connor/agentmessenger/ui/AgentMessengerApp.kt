@@ -28,6 +28,15 @@ fun AgentMessengerApp(
         }
     }
 
+    // A settings bundle opened from outside lands on the settings form
+    // with the file preloaded for the one approval tap.
+    val pendingImportUri = com.connor.agentmessenger.AgentMessengerApplication.pendingImportUri.value
+    LaunchedEffect(pendingImportUri) {
+        if (pendingImportUri != null) {
+            nav.navigate(Routes.SETTINGS)
+        }
+    }
+
     NavHost(navController = nav, startDestination = Routes.CHAT) {
         composable(Routes.CHAT) {
             ChatScreen(
@@ -39,6 +48,11 @@ fun AgentMessengerApp(
             SettingsScreen(
                 vm = vm,
                 onBack = { nav.popBackStack() },
+                pendingImportUri = pendingImportUri,
+                settingsStore = vm.settings,
+                onImportConsumed = {
+                    com.connor.agentmessenger.AgentMessengerApplication.pendingImportUri.value = null
+                },
             )
         }
     }
