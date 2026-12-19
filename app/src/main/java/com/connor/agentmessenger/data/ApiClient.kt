@@ -257,6 +257,31 @@ class ApiClient(
     // -- downloads -----------------------------------------------------------
 
     /**
+     * Best-effort HEAD probe of a file URL: content type and length for the
+     * file card. Null when the server refuses HEAD, answers non-2xx, or the
+     * network is down — the card renders from the filename alone. NO auth
+     * header, same rule as [download].
+     */
+    suspend fun probe(url: String): FileMeta? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(url).head().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                // HEAD has no body: OkHttp's body.contentLength() reports 0
+                // for it, so read the Content-Length header instead (null
+                // when the server doesn't size the file).
+                val length = resp.header("Content-Length")?.toLongOrNull()
+                FileMeta(
+                    mimeType = resp.header("Content-Type"),
+                    sizeBytes = length?.takeIf { it >= 0 },
+                )
+            }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    /**
      * Stream a URL to [dest], reporting 0..100 progress via [onProgress].
      * NO auth header: capability URLs authorize by possession, and the
      * token must never leak to a third-party host.
@@ -268,7 +293,13 @@ class ApiClient(
     ): Long = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).get().build()
         http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            if (!resp.isSuccessful) {
+                // Raw failure detail for the card's error line: the status
+                // plus whatever error body the server sent.
+                val detail = runCatching { requireNotNull(resp.body).string() }
+                    .getOrNull()?.trim()?.take(300)
+                throw IOException("HTTP ${resp.code}" + if (detail.isNullOrBlank()) "" else ": $detail")
+            }
             val total = requireNotNull(resp.body).contentLength()
             val input = requireNotNull(resp.body).byteStream()
             var written = 0L

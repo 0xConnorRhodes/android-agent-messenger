@@ -15,9 +15,12 @@ HTTPS, local notifications, on-device recording.
   button and talk: the recording is uploaded and transcribed
   server-side, the transcript lands in the composer for review, and
   sending is a separate confirm.
-- Image URLs in a reply render inline as images; any other URL
-  renders as a file card that downloads the file into shared
-  Downloads on tap, with visible progress and a done state.
+- Image URLs in a reply render inline as images; file URLs (media,
+  documents, data and text files — `.json` included) render as a visible
+  card with filename, type, and size when the server names them. Tapping
+  the card downloads into shared Downloads with visible progress; the
+  finished card opens the file via a VIEW chooser, and a failed download
+  shows the raw server error with a retry.
 - Attach a photo (delivered to the agent as an image it can look at)
   or any other file (delivered as a URL the agent can fetch).
 - A server-sent event stream keeps the thread live while the app is

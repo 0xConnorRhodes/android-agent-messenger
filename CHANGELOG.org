@@ -2,6 +2,35 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
+* File attachments render as cards; the thread follows the newest message (v87)
+
+Two fixes that showed up together on the Alldocube tablet.
+
+Attachments: a JSON link in a reply used to render as an ordinary web
+link - no file card, nothing to download, and on a tablet with no
+browser a tap could only copy the URL. The file-extension list behind
+the card renderer now covers the data, text, and code files an agent
+actually sends (.json and friends), so a notes-settings blob URL renders
+as a visible card with its filename, type, and size (type from the
+server's HEAD answer, size from Content-Length, both best-effort).
+Tapping the card downloads into shared Downloads as before; a finished
+card gains an Open button that hands the saved file to a VIEW chooser
+(FileProvider on older Android), and a failed download shows the raw
+server error plus a retry. An image URL that fails to render falls back
+to a working card instead of a dead one.
+
+Scroll: sending a message only scrolled the thread when a fragile
+near-bottom check passed on a possibly stale layout, so a voice send
+followed by a fast reply could leave the view wherever it was. The
+thread now tracks one "pinned" flag: a send queued from this app always
+lands on the newest message, arrivals follow while the view is at the
+bottom, a reader of history is never yanked (a Latest chip offers the
+way back), the keyboard and rotation re-pin only while pinned, and a
+last message taller than the screen lands at its END, not its top. The
+decision logic carries regression tests (pure JVM) and the thread list
+itself is exercised under Robolectric: open at bottom, follow, no-yank,
+chip, send-force, long-message landing, and the JSON card.
+
 * Settings import and Test connection for the server settings (v86)
 
 First setup no longer means typing the server URL and bearer token by

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paths the Open action may share content URIs for: files saved into the
+     shared Downloads collection on API < 29 (FileProvider), plus the cache
+     dir used to stage downloads. -->
+<paths>
+    <external-path
+        name="external_downloads"
+        path="Download/" />
+    <cache-path
+        name="cache"
+        path="." />
+</paths>
