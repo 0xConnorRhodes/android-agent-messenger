@@ -2,7 +2,7 @@
 
 Changes to the Agent Messenger Android app. Newest first.
 
-* Settings import and Test connection for the server settings
+* Settings import and Test connection for the server settings (v86)
 
 First setup no longer means typing the server URL and bearer token by
 hand. The settings screen gains an Import settings section: pick a
