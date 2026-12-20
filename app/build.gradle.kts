@@ -63,7 +63,7 @@ android {
 
     defaultConfig {
         applicationId = "com.connor.agentmessenger"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         versionCode = (versionProps.getProperty("versionCode") ?: "1").toInt()
         versionName = versionProps.getProperty("versionName") ?: "1"
@@ -100,6 +100,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Desugared java.time for the API 24/25 minSdk floor.
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
 
@@ -110,6 +112,9 @@ android {
 }
 
 dependencies {
+    // Desugared java.time for the API 24/25 minSdk floor.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
 

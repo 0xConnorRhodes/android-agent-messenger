@@ -1,6 +1,5 @@
 package com.connor.agentmessenger.notifications
 
-import android.os.Build
 import android.text.Html
 import android.text.Spanned
 import android.text.SpannableStringBuilder
@@ -19,12 +18,7 @@ object NotificationMarkdown {
     fun render(raw: String, maxChars: Int = 512): CharSequence {
         val src = raw.trim().ifBlank { return "(reply)" }
         val html = toHtml(src)
-        val spanned: Spanned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
-        } else {
-            @Suppress("DEPRECATION")
-            Html.fromHtml(html)
-        }
+        val spanned: Spanned = Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
         val trimmed = spanned.trimEndCompat()
         if (trimmed.isEmpty()) return "(reply)"
         return truncate(trimmed, maxChars)
