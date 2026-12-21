@@ -13,6 +13,35 @@ import kotlinx.coroutines.flow.asStateFlow
  * plain SharedPreferences (not secret), the bearer token Keystore-encrypted
  * (same pattern as the movie player's sync password).
  */
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK;
+
+    /** Whether the app renders dark under this choice. */
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        /** Parses a settings-bundle theme value; null when unrecognized. */
+        fun fromBundleValue(value: String): ThemeMode? = when (value.trim().lowercase()) {
+            "system", "follow system" -> SYSTEM
+            "light" -> LIGHT
+            "dark" -> DARK
+            else -> null
+        }
+
+    }
+
+    /** The settings-bundle spelling of this choice. */
+    fun toBundleValue(): String = when (this) {
+        SYSTEM -> "Follow system"
+        LIGHT -> "Light"
+        DARK -> "Dark"
+    }
+}
+
 class SettingsStore(context: Context, private val cipher: SecretCipher = KeystoreCipher()) {
 
     private val prefs: SharedPreferences = context.applicationContext
@@ -23,6 +52,17 @@ class SettingsStore(context: Context, private val cipher: SecretCipher = Keystor
 
     private val _token = MutableStateFlow(loadToken())
     val token: StateFlow<String> = _token.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(loadThemeMode())
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _agentName = MutableStateFlow(loadAgentName())
+    /** The stored agent name, exactly as entered (blank means default). */
+    val agentName: StateFlow<String> = _agentName.asStateFlow()
+
+    /** What the header shows: the custom name, or the default when blank. */
+    val displayAgentName: String
+        get() = _agentName.value.trim().ifBlank { DEFAULT_AGENT_NAME }
 
     val configured: Boolean
         get() = _serverUrl.value.isNotBlank() && _token.value.isNotBlank()
@@ -43,6 +83,24 @@ class SettingsStore(context: Context, private val cipher: SecretCipher = Keystor
         _token.value = toStore
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit { putString(KEY_THEME_MODE, mode.name) }
+        _themeMode.value = mode
+    }
+
+    fun setAgentName(name: String) {
+        prefs.edit { putString(KEY_AGENT_NAME, name) }
+        _agentName.value = name
+    }
+
+    private fun loadThemeMode(): ThemeMode =
+        runCatching {
+            ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, null).orEmpty())
+        }.getOrDefault(ThemeMode.SYSTEM)
+
+    private fun loadAgentName(): String =
+        prefs.getString(KEY_AGENT_NAME, null).orEmpty()
+
     private fun loadServerUrl(): String =
         prefs.getString(KEY_SERVER_URL, null).orEmpty()
 
@@ -55,7 +113,10 @@ class SettingsStore(context: Context, private val cipher: SecretCipher = Keystor
             .orEmpty()
 
     private companion object {
+        const val DEFAULT_AGENT_NAME = "Agent"
         const val PREFS = "agent_messenger_prefs"
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_AGENT_NAME = "agent_name"
         const val KEY_SERVER_URL = "server_url"
         const val KEY_TOKEN = "bearer_token_enc"
     }

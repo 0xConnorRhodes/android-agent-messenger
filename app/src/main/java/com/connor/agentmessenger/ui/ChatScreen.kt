@@ -141,6 +141,8 @@ fun ChatScreen(
     val fileMeta by vm.fileMeta.collectAsStateWithLifecycle()
     val sendEpoch by vm.sendEpoch.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val agentName by vm.settings.agentName.collectAsStateWithLifecycle()
+    val displayAgentName = agentName.trim().ifBlank { ChatRepo.CONTACT_NAME }
 
     var draft by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
@@ -181,7 +183,7 @@ fun ChatScreen(
                         StatusDot(connected = chat.connection == ConnectionState.CONNECTED)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text(ChatRepo.CONTACT_NAME, fontWeight = FontWeight.SemiBold)
+                            Text(displayAgentName, fontWeight = FontWeight.SemiBold)
                             Text(
                                 when (chat.connection) {
                                     ConnectionState.NOT_CONFIGURED -> "not configured"

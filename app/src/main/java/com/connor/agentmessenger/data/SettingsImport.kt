@@ -43,6 +43,8 @@ object SettingsImport {
     val FIELD_SECTIONS: Map<String, String> = mapOf(
         "Server URL" to "Server",
         "Bearer token" to "Server",
+        "Agent name" to "Appearance",
+        "Theme" to "Appearance",
     )
 
     /** Parses and validates bundle text. Throws [WrongAppException]
@@ -92,18 +94,30 @@ object SettingsImport {
         val applied = mutableListOf<String>()
         var serverUrl = store.serverUrl.value
         var token: String? = null
+        var serverTouched = false
+        var agentName: String? = null
+        var themeMode: ThemeMode? = null
         for ((name, value) in bundle.fields) {
             when (name) {
-                "Server URL" -> { serverUrl = value.trim(); applied.add(name) }
-                "Bearer token" -> { token = value; applied.add(name) }
+                "Server URL" -> { serverUrl = value.trim(); serverTouched = true; applied.add(name) }
+                "Bearer token" -> { token = value; serverTouched = true; applied.add(name) }
+                "Agent name" -> { agentName = value; applied.add(name) }
+                "Theme" -> {
+                    val parsed = ThemeMode.fromBundleValue(value)
+                    if (parsed != null) { themeMode = parsed; applied.add(name) }
+                }
                 else -> continue
             }
         }
-        if (applied.isNotEmpty()) {
+        if (serverTouched) {
             // save keeps the stored token when the field arrives blank,
             // so a URL-only import does not lose the secret.
             store.save(serverUrl, token ?: "")
         }
+        // Appearance fields write through the same setters the settings
+        // screen uses, so the running app picks them up with no relaunch.
+        agentName?.let { store.setAgentName(it) }
+        themeMode?.let { store.setThemeMode(it) }
         return applied
     }
 }

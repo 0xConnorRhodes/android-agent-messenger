@@ -1,3 +1,18 @@
+* Theme choice and custom agent name in Settings
+
+Settings now has an Appearance section. The theme choice offers Follow
+system, Light, and Dark. Follow system is the default and matches the
+previous behavior. The choice applies to the whole app as soon as it is
+picked, with no relaunch, and it persists across launches.
+
+The same section has an agent name field. The name at the top of the
+app shows the custom name instead of the default name, and clearing
+the field restores the default. Changes apply in the running app.
+
+A settings file can carry the agent name and the theme. Importing it
+writes both through the same setters the settings screen uses, so the
+header and the theme change in the same process, with no relaunch.
+
 * Real launcher icon on pre-26 launchers: legacy PNG fallbacks generated from the adaptive icon (v92)
 
 Apps on launchers older than Android 8 need plain bitmap mipmaps: the

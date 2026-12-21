@@ -41,9 +41,11 @@ private val LightColors = lightColorScheme(
 
 @Composable
 fun AgentMessengerTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: com.connor.agentmessenger.data.ThemeMode =
+        com.connor.agentmessenger.data.ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
+    val darkTheme = themeMode.isDark(isSystemInDarkTheme())
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
         typography = AppTypography,

@@ -1,6 +1,8 @@
 package com.connor.agentmessenger.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +59,12 @@ fun SettingsScreen(
     onImportConsumed: () -> Unit = {},
 ) {
     var savedUrl by remember { mutableStateOf(vm.settings.serverUrl.value) }
+    val themeMode by vm.settings.themeMode.collectAsStateWithLifecycle()
+    val storedAgentName by vm.settings.agentName.collectAsStateWithLifecycle()
+    var agentName by remember { mutableStateOf(storedAgentName) }
+    LaunchedEffect(storedAgentName) {
+        if (agentName != storedAgentName) agentName = storedAgentName
+    }
     val scope = rememberCoroutineScope()
 
     var url by remember { mutableStateOf(savedUrl) }
@@ -92,6 +102,50 @@ fun SettingsScreen(
                 onApplied = { savedUrl = vm.settings.serverUrl.value },
             )
             Spacer(Modifier.height(8.dp))
+            Text(
+                "Appearance",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.connor.agentmessenger.data.ThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = themeMode == mode,
+                        onClick = { vm.settings.setThemeMode(mode) },
+                        label = {
+                            Text(
+                                when (mode) {
+                                    com.connor.agentmessenger.data.ThemeMode.SYSTEM -> "Follow system"
+                                    com.connor.agentmessenger.data.ThemeMode.LIGHT -> "Light"
+                                    com.connor.agentmessenger.data.ThemeMode.DARK -> "Dark"
+                                }
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = agentName,
+                onValueChange = {
+                    agentName = it
+                    vm.settings.setAgentName(it)
+                    savedNote = false
+                },
+                label = { Text("Agent name") },
+                placeholder = { Text("Agent") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Shown at the top of the app. Leave it empty to use " +
+                    "the default name. Changes apply right away.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            )
+            Spacer(Modifier.height(24.dp))
             Text(
                 "Server connection",
                 style = MaterialTheme.typography.titleMedium,

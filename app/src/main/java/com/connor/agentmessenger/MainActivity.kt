@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.connor.agentmessenger.ui.AgentMessengerApp
 import com.connor.agentmessenger.ui.theme.AgentMessengerTheme
 
@@ -27,7 +29,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            AgentMessengerTheme {
+            val themeMode by com.connor.agentmessenger.data.ChatRepo.settings.themeMode
+                .collectAsState()
+            AgentMessengerTheme(themeMode = themeMode) {
                 AgentMessengerApp()
             }
         }

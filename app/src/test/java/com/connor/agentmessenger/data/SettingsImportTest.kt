@@ -117,12 +117,56 @@ class SettingsImportTest {
     @Test
     fun fieldSectionsCoverEveryKnownField() {
         assertEquals(
-            setOf("Server URL", "Bearer token"),
+            setOf("Server URL", "Bearer token", "Agent name", "Theme"),
             SettingsImport.FIELD_SECTIONS.keys,
         )
         assertEquals(
-            setOf("Server"),
+            setOf("Server", "Appearance"),
             SettingsImport.FIELD_SECTIONS.values.toSet(),
         )
+    }
+
+    @Test
+    fun importWritesAgentNameEndToEnd() {
+        val parsed = SettingsImport.parse(
+            bundle("\"Agent name\": \"Sidekick\"")
+        )
+        val applied = SettingsImport.apply(parsed, store())
+        assertEquals(listOf("Agent name"), applied)
+        // Read back through a fresh store over the same prefs: the
+        // import wrote the field, it did not just parse it.
+        val s = store()
+        assertEquals("Sidekick", s.agentName.value)
+        assertEquals("Sidekick", s.displayAgentName)
+    }
+
+    @Test
+    fun clearingAgentNameRestoresDefault() {
+        val s = store()
+        s.setAgentName("Sidekick")
+        assertEquals("Sidekick", s.displayAgentName)
+        s.setAgentName("")
+        assertEquals("Agent", s.displayAgentName)
+        assertEquals("Agent", store().displayAgentName)
+    }
+
+    @Test
+    fun importWritesThemeEndToEnd() {
+        val parsed = SettingsImport.parse(
+            bundle("\"Theme\": \"Dark\"")
+        )
+        val applied = SettingsImport.apply(parsed, store())
+        assertEquals(listOf("Theme"), applied)
+        assertEquals(ThemeMode.DARK, store().themeMode.value)
+    }
+
+    @Test
+    fun importRejectsUnknownThemeValue() {
+        val parsed = SettingsImport.parse(
+            bundle("\"Theme\": \"Purple\"")
+        )
+        val applied = SettingsImport.apply(parsed, store())
+        assertEquals(emptyList<String>(), applied)
+        assertEquals(ThemeMode.SYSTEM, store().themeMode.value)
     }
 }
