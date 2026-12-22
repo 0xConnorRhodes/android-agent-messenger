@@ -1,4 +1,4 @@
-* Links in messages open in the default browser, and code blocks stay verbatim
+* Links in messages open in the default browser, and code blocks stay verbatim (v95)
 
 A link in a message is now just a link. Tapping a bare URL or a
 markdown link label opens it in the device default browser. The app
