@@ -5,71 +5,72 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Reply segmenting: JSON (and other data/text) URLs must render as file
- * cards — a settings-blob attachment URL used to render as a plain web
- * link with no download path.
+ * Reply segmenting and link handling: URLs in message text are never
+ * turned into file cards or inline images and are never fetched by the
+ * app. They stay in the text, where linkifyMessageText makes them
+ * tappable links for the browser. Code blocks come out verbatim.
  */
 class ReplySegmentsTest {
 
-    private val fixtureJson =
-        "https://files.example.com/fixtures/attach-0001.deadbeef00112233445566778899aabb.json"
+    private val zipUrl =
+        "https://files.example.com/import/settings-import-261221.zip?key=abc"
 
     @Test
-    fun `bare json URL becomes a file card named after the file`() {
-        val segments = splitReply("Attaching the file you asked for:\n\n$fixtureJson")
-        val file = segments.filterIsInstance<ReplySegment.File>().single()
-        assertEquals(fixtureJson, file.url)
-        assertEquals("attach-0001.deadbeef00112233445566778899aabb.json", file.name)
-        assertTrue(segments.any { it is ReplySegment.Text && "Attaching the file" in it.markdown })
+    fun `bare file URL stays text and linkifies to a browser link`() {
+        val segments = splitReply("Here is the file:\n\n$zipUrl")
+        assertEquals(
+            listOf(ReplySegment.Text("Here is the file:\n\n$zipUrl")),
+            segments,
+        )
+        assertEquals(
+            "Here is the file:\n\n[$zipUrl]($zipUrl)",
+            linkifyMessageText("Here is the file:\n\n$zipUrl"),
+        )
     }
 
     @Test
-    fun `labelled json markdown link keeps its label`() {
-        val segments = splitReply("[sample.json](https://example.com/x/sample.json?sig=abc)")
-        val file = segments.filterIsInstance<ReplySegment.File>().single()
-        assertEquals("sample.json", file.name)
-        assertEquals("https://example.com/x/sample.json?sig=abc", file.url)
+    fun `markdown link keeps its label and URL`() {
+        val text = "Get [the settings file]($zipUrl) now"
+        assertEquals(text, linkifyMessageText(text))
+        assertEquals(listOf(ReplySegment.Text(text)), splitReply(text))
     }
 
     @Test
-    fun `capability attachment URL with json name becomes a card`() {
-        val url = "https://api.example.com/api/attachments/abc123/sample.json"
-        val segments = splitReply(url)
-        assertEquals(1, segments.filterIsInstance<ReplySegment.File>().size)
+    fun `markdown image becomes a link and is not fetched inline`() {
+        assertEquals(
+            "[shot](https://x.com/pic.png)",
+            linkifyMessageText("![shot](https://x.com/pic.png)"),
+        )
     }
 
     @Test
-    fun `plain web page URL stays a text link`() {
-        val segments = splitReply("see https://github.com/example/repo for the code")
-        assertEquals(0, segments.filterIsInstance<ReplySegment.File>().size)
-        assertEquals(0, segments.filterIsInstance<ReplySegment.Image>().size)
+    fun `text around a code block is preserved exactly`() {
+        val text = "  spaced  text \n\n```kotlin\nval url = \"https://x.com/a.zip\"\n```\n\ntrailing  "
+        val segments = splitReply(text)
+        assertEquals(ReplySegment.Text("  spaced  text \n\n"), segments[0])
+        assertEquals(ReplySegment.Code("val url = \"https://x.com/a.zip\""), segments[1])
+        assertEquals(ReplySegment.Text("\n\ntrailing  "), segments[2])
     }
 
     @Test
-    fun `html and php pages are not file cards`() {
-        for (url in listOf("https://x.com/page.html", "https://x.com/page.php")) {
-            val segments = splitReply(url)
-            assertEquals(url, 0, segments.filterIsInstance<ReplySegment.File>().size)
-        }
+    fun `URL inside inline code is not linkified`() {
+        val text = "run `curl https://x.com/a.zip` now"
+        assertEquals(text, linkifyMessageText(text))
     }
 
     @Test
-    fun `images still render inline`() {
-        val segments = splitReply("![shot](https://x.com/pic.png)")
-        assertEquals(ReplySegment.Image("https://x.com/pic.png"), segments.single())
+    fun `bare URL trailing punctuation stays outside the link`() {
+        assertEquals(
+            "see [https://x.com/page](https://x.com/page).",
+            linkifyMessageText("see https://x.com/page."),
+        )
     }
 
     @Test
-    fun `other document types remain file cards`() {
-        for (url in listOf(
-            "https://files.example.com/f/report.pdf",
-            "https://files.example.com/f/archive.zip",
-            "https://files.example.com/f/settings.yaml",
-            "https://files.example.com/f/entry.md",
-            "https://files.example.com/f/dump.log",
-        )) {
-            val segments = splitReply(url)
-            assertEquals(url, 1, segments.filterIsInstance<ReplySegment.File>().size)
-        }
+    fun `unclosed fence takes the rest as code`() {
+        val segments = splitReply("before\n```\nline 1\nline 2")
+        assertEquals(ReplySegment.Text("before\n"), segments[0])
+        assertEquals(ReplySegment.Code("line 1\nline 2"), segments[1])
+        assertTrue(segments.size == 2)
     }
 }

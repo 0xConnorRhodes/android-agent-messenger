@@ -13,6 +13,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
@@ -95,21 +97,18 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.SubcomposeAsyncImage
 import com.connor.agentmessenger.data.ChatMessage
 import com.connor.agentmessenger.data.ChatRepo
 import com.connor.agentmessenger.data.ConnectionState
-import com.connor.agentmessenger.data.DownloadState
-import com.connor.agentmessenger.data.FileMeta
 import com.connor.agentmessenger.data.RecordingState
 import com.connor.agentmessenger.data.StagedAttachment
-import com.connor.agentmessenger.data.humanBytes
 import com.connor.agentmessenger.notifications.AppVisibility
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
@@ -120,8 +119,6 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.net.URLDecoder
-import java.util.Locale
 
 /**
  * The one conversation: the main chat with the agent. Local history only —
@@ -137,8 +134,6 @@ fun ChatScreen(
     val chat by vm.chat.collectAsStateWithLifecycle()
     val voice by vm.voice.collectAsStateWithLifecycle()
     val attachment by vm.attachment.collectAsStateWithLifecycle()
-    val downloads by vm.downloads.collectAsStateWithLifecycle()
-    val fileMeta by vm.fileMeta.collectAsStateWithLifecycle()
     val sendEpoch by vm.sendEpoch.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val agentName by vm.settings.agentName.collectAsStateWithLifecycle()
@@ -259,12 +254,7 @@ fun ChatScreen(
                     messages = chat.messages,
                     sending = chat.sending,
                     error = chat.error,
-                    downloads = downloads,
-                    fileMeta = fileMeta,
                     sendEpoch = sendEpoch,
-                    onDownload = { url, name -> vm.startDownload(url, name) },
-                    onProbe = { url -> vm.probeFileMeta(url) },
-                    onOpenSaved = { state -> openSavedFile(context, state) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -308,12 +298,7 @@ internal fun ChatThread(
     messages: List<ChatMessage>,
     sending: Boolean,
     error: String?,
-    downloads: Map<String, DownloadState>,
-    fileMeta: Map<String, FileMeta>,
     sendEpoch: Long,
-    onDownload: (url: String, name: String) -> Unit,
-    onProbe: (url: String) -> Unit,
-    onOpenSaved: (DownloadState) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
 ) {
@@ -430,7 +415,7 @@ internal fun ChatThread(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(messages, key = { it.id }) { msg ->
-                MessageBubble(msg, downloads, fileMeta, onDownload, onProbe, onOpenSaved)
+                MessageBubble(msg)
             }
             if (sending) {
                 item { TypingIndicator() }
@@ -481,38 +466,6 @@ internal fun ChatThread(
     }
 }
 
-/**
- * Open a downloaded file with whatever app handles its type: a VIEW chooser
- * over the saved content URI. Failures surface raw (the chooser class or
- * message in a toast) instead of a crash.
- */
-internal fun openSavedFile(context: android.content.Context, state: DownloadState) {
-    val uri = state.savedUri?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
-    if (uri == null) {
-        android.widget.Toast.makeText(
-            context,
-            "File not available: no saved location recorded",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
-        return
-    }
-    val type = fileCardType(state.name, null)
-    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-        .setDataAndType(uri, type)
-        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        context.startActivity(
-            android.content.Intent.createChooser(intent, "Open ${state.name}"),
-        )
-    } catch (e: Exception) {
-        android.widget.Toast.makeText(
-            context,
-            "Open failed: $e",
-            android.widget.Toast.LENGTH_LONG,
-        ).show()
-    }
-}
-
 // -- message rendering -------------------------------------------------------
 
 @Composable
@@ -540,16 +493,21 @@ private fun SelectableBubbleText(
  * Renders one message: user/assistant/system bubbles. Assistant replies get
  * [AssistantBubbleContent]; user messages are plain selectable text.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     msg: ChatMessage,
-    downloads: Map<String, DownloadState>,
-    fileMeta: Map<String, FileMeta>,
-    onDownload: (url: String, name: String) -> Unit,
-    onProbe: (url: String) -> Unit,
-    onOpenSaved: (DownloadState) -> Unit,
 ) {
     val maxBubbleWidth = LocalConfiguration.current.screenWidthDp.dp * 0.8f
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    // Long-press on any message copies its raw text, so a URL can always
+    // be lifted out of the chat by hand even if nothing renders it as a
+    // link.
+    val copyRawMessage = {
+        clipboard.setText(AnnotatedString(msg.text))
+        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
     when (msg.role) {
         "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
@@ -568,9 +526,10 @@ private fun MessageBubble(
                     .widthIn(max = maxBubbleWidth)
                     .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .combinedClickable(onClick = {}, onLongClick = copyRawMessage)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                AssistantBubbleContent(msg, downloads, fileMeta, onDownload, onProbe, onOpenSaved)
+                AssistantBubbleContent(msg)
             }
         }
         else -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -592,22 +551,15 @@ private fun MessageBubble(
 }
 
 /**
- * Renders an agent reply: image URLs inline as images, URLs pointing at
- * an actual file as a visible file card (filename, type, size when the
- * server names them; tap to download into shared Downloads; Open for the
- * saved file; raw failure text on errors), and the remaining text as
- * Markdown (headings, lists, code blocks, links, inline formatting),
- * where plain web URLs render as ordinary tappable links. Errors stay
- * plain red text.
+ * Renders an agent reply as Markdown text and code blocks. Every URL in
+ * the text (bare or markdown) renders as a visible tappable link that
+ * opens in the device default browser through an ACTION_VIEW intent.
+ * The app never fetches a URL from message text itself: no file card, no
+ * inline image load, no HEAD probe. Errors stay plain red text.
  */
 @Composable
 private fun AssistantBubbleContent(
     msg: ChatMessage,
-    downloads: Map<String, DownloadState>,
-    fileMeta: Map<String, FileMeta>,
-    onDownload: (url: String, name: String) -> Unit,
-    onProbe: (url: String) -> Unit,
-    onOpenSaved: (DownloadState) -> Unit,
 ) {
     val color = if (msg.error) MaterialTheme.colorScheme.error
     else MaterialTheme.colorScheme.onSurface
@@ -616,360 +568,167 @@ private fun AssistantBubbleContent(
         return
     }
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val platformUriHandler = LocalUriHandler.current
-    // A link tap with no browser installed (this tablet, until EinkBro
-    // lands) would throw inside the default handler; fall back to copying
-    // the URL, which is usually what the tap wanted anyway.
-    val safeUriHandler = remember(platformUriHandler, clipboard, context) {
+    // Link taps go through an explicit ACTION_VIEW intent so they land in
+    // the device default browser. If that fails (for example no browser is
+    // installed), the raw system error is shown, per Connor's rule that his
+    // apps show raw errors. No fallback fetch or copy happens instead.
+    val browserUriHandler = remember(platformUriHandler, context) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                try {
-                    platformUriHandler.openUri(uri)
-                } catch (e: Exception) {
-                    clipboard.setText(AnnotatedString(uri))
-                    Toast.makeText(context, "No browser available \u2014 link copied", Toast.LENGTH_SHORT).show()
-                }
+                openUrlInBrowser(context, uri)
             }
         }
     }
     CompositionLocalProvider(
         androidx.compose.material3.LocalContentColor provides color,
-        LocalUriHandler provides safeUriHandler,
+        LocalUriHandler provides browserUriHandler,
     ) {
         Column {
             val segments = remember(msg.id, msg.text) { splitReply(msg.text) }
             segments.forEach { segment ->
                 when (segment) {
                     is ReplySegment.Text -> if (segment.markdown.isNotBlank()) {
-                        SelectionContainer {
+                        // No SelectionContainer here: it intercepts the
+                        // link taps inside the Markdown text.
+                        Box {
                             Markdown(
-                                content = linkifyBareUrls(segment.markdown),
+                                content = linkifyMessageText(segment.markdown),
                                 modifier = Modifier,
-                                // Stock blockQuote component drops all but the first
-                                // paragraph of a multi-paragraph quote; see
-                                // FullMarkdownBlockQuote.
                                 components = markdownComponents(
                                     blockQuote = { FullMarkdownBlockQuote(it.content, it.node) },
                                 ),
                             )
                         }
                     }
-                    is ReplySegment.Image -> InlineImage(
-                        segment.url,
-                        downloads[segment.url],
-                        fileMeta[segment.url],
-                        onDownload,
-                        onProbe,
-                        onOpenSaved,
-                    )
-                    is ReplySegment.File -> FileCard(
-                        url = segment.url,
-                        name = segment.name,
-                        download = downloads[segment.url],
-                        meta = fileMeta[segment.url],
-                        onProbe = onProbe,
-                        onDownload = { onDownload(segment.url, segment.name) },
-                        onOpen = downloads[segment.url]?.takeIf { it.savedUri != null }
-                            ?.let { saved -> { onOpenSaved(saved) } },
-                    )
+                    is ReplySegment.Code -> CodeBlock(segment.raw)
                 }
             }
         }
     }
 }
 
-@Composable
-private fun InlineImage(
-    url: String,
-    download: DownloadState?,
-    meta: FileMeta?,
-    onDownload: (url: String, name: String) -> Unit,
-    onProbe: (url: String) -> Unit,
-    onOpenSaved: (DownloadState) -> Unit,
-) {
-    var failed by remember(url) { mutableStateOf(false) }
-    if (failed) {
-        // The URL claimed to be an image but refused to render: fall back to
-        // a working file card (the old fallback downloaded nothing).
-        FileCard(
-            url = url,
-            name = urlName(url),
-            download = download,
-            meta = meta,
-            onProbe = onProbe,
-            onDownload = { onDownload(url, urlName(url)) },
-            onOpen = download?.takeIf { it.savedUri != null }?.let { saved -> { onOpenSaved(saved) } },
-        )
-        return
+/** The ACTION_VIEW intent a tapped message link fires. */
+fun viewIntentFor(url: String): Intent =
+    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+
+/** Open [url] in the device default browser; show the raw error on failure. */
+fun openUrlInBrowser(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(viewIntentFor(url))
+    } catch (e: Exception) {
+        Toast.makeText(context, "$e", Toast.LENGTH_LONG).show()
     }
-    SubcomposeAsyncImage(
-        model = url,
-        contentDescription = "attached image",
-        contentScale = ContentScale.FillWidth,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp)),
-        loading = {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(120.dp)
-                    .background(MaterialTheme.colorScheme.surface),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            }
-        },
-        error = { failed = true },
-    )
 }
 
+/**
+ * One fenced code block, shown verbatim in monospace. The Copy button and
+ * a long press on the block both copy the raw code exactly as written.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileCard(
-    url: String,
-    name: String,
-    download: DownloadState?,
-    meta: FileMeta?,
-    onProbe: (url: String) -> Unit,
-    onDownload: () -> Unit,
-    onOpen: (() -> Unit)? = null,
-) {
-    // One HEAD probe per URL, on first render: fills the type/size line.
-    LaunchedEffect(url) { onProbe(url) }
-    val state = download
-    val typeLabel = fileCardType(name, meta)
-    val sizeLabel = meta?.sizeBytes?.takeIf { it >= 0 }?.let { humanBytes(it) }
-    Row(
+private fun CodeBlock(raw: String) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val copyRaw = {
+        clipboard.setText(AnnotatedString(raw))
+        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .clickable(enabled = state?.status != DownloadState.Status.DOWNLOADING, onClick = onDownload)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .combinedClickable(onClick = {}, onLongClick = copyRaw)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        when (state?.status) {
-            DownloadState.Status.DOWNLOADING -> CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-            )
-            DownloadState.Status.DONE -> Icon(
-                Icons.Filled.CheckCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.size(20.dp),
-            )
-            DownloadState.Status.FAILED -> Icon(
-                Icons.Filled.ErrorOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp),
-            )
-            else -> Icon(
-                Icons.Filled.InsertDriveFile,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = copyRaw) { Text("Copy") }
         }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                name,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOfNotNull(typeLabel, sizeLabel).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            )
-            when (state?.status) {
-                DownloadState.Status.DOWNLOADING -> {
-                    Text(
-                        "Downloading ${state.progress}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
-                    LinearProgressIndicator(
-                        progress = { (state.progress ?: 0) / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                    )
-                }
-                DownloadState.Status.DONE -> Text(
-                    state.savedTo?.let { "Saved to $it" } ?: "Downloaded",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-                DownloadState.Status.FAILED -> {
-                    // Raw failure text: exactly what the server/network said.
-                    state.error?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Text(
-                        "Tap to retry",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    )
-                }
-                else -> Text(
-                    "Tap to download",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-            }
-        }
-        if (state?.status == DownloadState.Status.DONE && onOpen != null) {
-            TextButton(onClick = onOpen) {
-                Icon(
-                    Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("Open")
-            }
-        }
+        Text(
+            raw,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
-// -- reply segmenting --------------------------------------------------------
+// -- reply segmenting -------------------------------------------------------
 
 /** One piece of a rendered reply. */
 sealed class ReplySegment {
-    /** Markdown text with URLs removed. */
+    /** Markdown text, preserved exactly as received (URLs included). */
     data class Text(val markdown: String) : ReplySegment()
 
-    /** An image URL: rendered inline. */
-    data class Image(val url: String) : ReplySegment()
-
-    /** A URL pointing at an actual file: rendered as a file card that downloads on tap. */
-    data class File(val url: String, val name: String) : ReplySegment()
+    /** A fenced code block's raw content, without the fence lines. */
+    data class Code(val raw: String) : ReplySegment()
 }
 
-private val MD_IMAGE = Regex("!\\[[^\\]]*\\]\\((https?://[^)\\s]+)\\)")
-private val MD_LINK = Regex("\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)")
+private val MD_IMAGE = Regex("!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)")
 private val BARE_URL = Regex("https?://[^\\s<>\"')\\]]+")
-private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
-/** Extensions that make a URL an actual downloadable file, not a web page:
- *  archives, media, documents, and data/code/text files (json included —
- *  the notes-settings blob case). Web pages (html/php/asp…) stay links. */
-private val FILE_EXTS = setOf(
-    "apk", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "pdf",
-    "mp3", "m4a", "wav", "ogg", "oga", "flac",
-    "mp4", "m4v", "mkv", "mov", "webm",
-    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "dmg", "iso", "img",
-    "json", "jsonl", "ndjson", "txt", "text", "log", "csv", "tsv",
-    "md", "markdown", "org", "rst", "yaml", "yml", "xml", "toml", "ini",
-    "conf", "cfg", "properties", "plist", "env", "sql",
-    "py", "kt", "kts", "java", "js", "mjs", "cjs", "ts", "tsx", "jsx",
-    "c", "h", "cpp", "hpp", "rs", "go", "rb", "sh", "bash", "zsh", "fish",
-    "ps1", "bat", "nix", "ipynb", "lua", "r",
-    "jar", "deb", "rpm", "ttf", "otf", "woff", "woff2",
-    "eml", "ics", "vcf", "srt", "vtt",
-)
+private val CODE_FENCE = Regex("```[^\\n]*\\n([\\s\\S]*?)(?:\\n)?```")
+private val INLINE_CODE = Regex("```[\\s\\S]*?```|`[^`\\n]*`")
 
 /**
- * Split a reply into markdown text and URL segments. Markdown images and
- * image URLs become [ReplySegment.Image]; URLs pointing at an actual file
- * (by extension) become [ReplySegment.File]; every other URL stays in the
- * text, where it renders as an ordinary link. The matched syntax of image
- * and file URLs is removed from the text around them.
+ * Split a reply into markdown text plus fenced code blocks, keeping the
+ * text byte for byte as it arrived. Because nothing gets trimmed or
+ * extracted here, URLs sitting inside fences remain plain code rather
+ * than turning into links, and prose near links keeps its original
+ * form. A fence with no closing line swallows everything after it.
  */
 fun splitReply(text: String): List<ReplySegment> {
-    data class Hit(val range: IntRange, val segment: ReplySegment)
-
-    val hits = mutableListOf<Hit>()
-    MD_IMAGE.findAll(text).forEach { m ->
-        hits.add(Hit(m.range, ReplySegment.Image(m.groupValues[1])))
-    }
-    MD_LINK.findAll(text).forEach { m ->
-        val label = m.groupValues[1]
-        val url = m.groupValues[2]
-        when {
-            url.isImageUrl() -> hits.add(Hit(m.range, ReplySegment.Image(url)))
-            url.isFileUrl() -> hits.add(
-                Hit(
-                    m.range,
-                    ReplySegment.File(url, if (label.isBlank() || label == url) urlName(url) else label),
-                ),
-            )
-        }
-    }
-    BARE_URL.findAll(text).forEach { m ->
-        val url = m.value.trimEnd('.', ',', ';', ':', '!', '?')
-        // Skip URLs already captured by a markdown construct overlapping this range.
-        if (hits.none { it.range.intersects(m.range) }) {
-            when {
-                url.isImageUrl() -> hits.add(Hit(m.range, ReplySegment.Image(url)))
-                url.isFileUrl() -> hits.add(Hit(m.range, ReplySegment.File(url, urlName(url))))
-            }
-        }
-    }
-    val sorted = hits.sortedBy { it.range.first }
     val segments = mutableListOf<ReplySegment>()
     var cursor = 0
-    for (hit in sorted) {
-        if (hit.range.first < cursor) continue // overlapping (markdown link inside already-taken span)
-        if (hit.range.first > cursor) {
-            segments.add(ReplySegment.Text(text.substring(cursor, hit.range.first).trim()))
+    for (m in CODE_FENCE.findAll(text)) {
+        if (m.range.first > cursor) {
+            segments.add(ReplySegment.Text(text.substring(cursor, m.range.first)))
         }
-        segments.add(hit.segment)
-        cursor = hit.range.last + 1
+        segments.add(ReplySegment.Code(m.groupValues[1]))
+        cursor = m.range.last + 1
     }
-    if (cursor < text.length) segments.add(ReplySegment.Text(text.substring(cursor).trim()))
+    if (cursor < text.length) {
+        val rest = text.substring(cursor)
+        val open = rest.indexOf("```")
+        if (open >= 0) {
+            if (open > 0) segments.add(ReplySegment.Text(rest.substring(0, open)))
+            val afterFence = rest.substring(open + 3)
+            val firstNewline = afterFence.indexOf('\n')
+            val raw = if (firstNewline >= 0) afterFence.substring(firstNewline + 1) else ""
+            segments.add(ReplySegment.Code(raw.removeSuffix("\n")))
+        } else {
+            segments.add(ReplySegment.Text(rest))
+        }
+    }
     return segments.ifEmpty { listOf(ReplySegment.Text(text)) }
 }
 
-private fun IntRange.intersects(other: IntRange): Boolean =
-    first <= other.last && other.first <= last
-
-private fun String.isImageUrl(): Boolean {
-    val path = substringBefore('?').substringBefore('#')
-    val ext = path.substringAfterLast('.', "").lowercase(Locale.US)
-    return ext in IMAGE_EXTS
-}
-
-private fun String.isFileUrl(): Boolean {
-    val path = substringBefore('?').substringBefore('#')
-    val ext = path.substringAfterLast('.', "").lowercase(Locale.US)
-    return ext in FILE_EXTS
-}
-
-private fun urlName(url: String): String {
-    val path = url.substringBefore('?').substringBefore('#')
-    val raw = path.substringAfterLast('/')
-    val name = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: raw
-    return name.ifBlank { path.ifBlank { url } }
-}
-
 /**
- * Wrap bare web URLs in markdown link syntax so the renderer makes them
- * tappable links. Code spans stay untouched, and so do URLs already inside
- * markdown link syntax or an autolink.
+ * Prepare message text for the Markdown renderer so every URL is a
+ * tappable browser link: markdown images become links carrying their
+ * alt text (or the URL), and bare URLs are wrapped in link syntax.
+ * Inline code spans stay untouched, so URLs in code are never linkified.
+ * The visible wording is otherwise preserved exactly.
  */
-private fun linkifyBareUrls(markdown: String): String {
-    val code = Regex("```[\\s\\S]*?```|`[^`\\n]*`")
+fun linkifyMessageText(markdown: String): String {
     val out = StringBuilder()
     var cursor = 0
-    for (m in code.findAll(markdown)) {
-        out.append(wrapBareUrls(markdown.substring(cursor, m.range.first)))
+    for (m in INLINE_CODE.findAll(markdown)) {
+        out.append(linkifyPlainText(markdown.substring(cursor, m.range.first)))
         out.append(m.value)
         cursor = m.range.last + 1
     }
-    out.append(wrapBareUrls(markdown.substring(cursor)))
+    out.append(linkifyPlainText(markdown.substring(cursor)))
     return out.toString()
+}
+
+private fun linkifyPlainText(text: String): String {
+    val withImagesAsLinks = MD_IMAGE.replace(text) { m ->
+        val alt = m.groupValues[1]
+        val url = m.groupValues[2]
+        "[${alt.ifBlank { url }}]($url)"
+    }
+    return wrapBareUrls(withImagesAsLinks)
 }
 
 private fun wrapBareUrls(text: String): String {
