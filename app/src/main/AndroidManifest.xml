@@ -52,6 +52,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/json" />
             </intent-filter>
+            <!-- Share-sheet target: files (any MIME type, including
+                 application/json and text files) and plain text shared
+                 from other apps stage in the composer. SEND_MULTIPLE
+                 rides the same handling. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
             <!-- Deep link target for the conversation notification: tapping
                  opens the (single) chat. singleTask routes a re-launch through
                  onNewIntent so a warm app also comes forward. -->

@@ -16,6 +16,8 @@ data class StagedAttachment(
     val name: String,
     val mimeType: String,
     val isImage: Boolean,
+    /** Size in bytes when the source reported one (a share sheet file). */
+    val sizeBytes: Long? = null,
 )
 
 /** Raw bytes + metadata ready to upload via POST /api/attach. */

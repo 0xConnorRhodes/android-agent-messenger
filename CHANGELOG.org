@@ -1,3 +1,16 @@
+* Share sheet target: files and text shared from other apps
+
+Agent Messenger now appears in Android's share sheet. Sharing a file
+from another app (any type, including JSON and text files) opens the
+app with the file staged in the composer, showing its name and size,
+with a remove control; sending delivers it through the same
+attachment path as a picked file. The shared file is copied into the
+app's own storage when it is staged, so the send still works after
+the sharing app is gone. Sharing several files at once stages the
+first one. Shared text arrives as an editable draft in the composer
+and is never sent on its own. A share that arrives while the app is
+already running stages the same way as one that launches it.
+
 * Links in messages open in the default browser, and code blocks stay verbatim (v95)
 
 A link in a message is now just a link. Tapping a bare URL or a

@@ -16,6 +16,11 @@ class AgentMessengerApplication : Application() {
          *  chat root opens the settings form, and the import section
          *  takes the file with one approval tap, then this clears. */
         val pendingImportUri = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+        /** A share-sheet delivery (text and/or files) captured by
+         *  MainActivity on a cold or warm start: the chat screen stages
+         *  it in the composer, then this clears. */
+        val pendingShare = androidx.compose.runtime.mutableStateOf<com.connor.agentmessenger.data.SharedContent?>(null)
     }
     override fun onCreate() {
         super.onCreate()

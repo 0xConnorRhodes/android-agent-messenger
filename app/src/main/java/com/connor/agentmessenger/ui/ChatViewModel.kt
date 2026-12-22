@@ -95,6 +95,50 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _attachment.value = null
     }
 
+    /**
+     * Stage files that arrived through the share sheet. The share URI
+     * grant dies with the sharing app or this activity, so each stream
+     * is copied into the app's own storage now and the staged
+     * attachment points at the copy. The composer holds one attachment,
+     * so the first file stages and any others are logged, not silently
+     * kept as dangling URIs.
+     */
+    fun stageSharedFiles(files: List<com.connor.agentmessenger.data.SharedFileRef>) {
+        val first = files.firstOrNull() ?: return
+        if (files.size > 1) {
+            Log.w(TAG, "share carried ${files.size} files; staging the first only")
+        }
+        viewModelScope.launch {
+            val copied = withContext(Dispatchers.IO) { copySharedToAppStorage(first) }
+            if (copied != null) {
+                _attachment.value = StagedAttachment(
+                    uri = android.net.Uri.fromFile(copied).toString(),
+                    name = first.name,
+                    mimeType = first.mimeType,
+                    isImage = first.mimeType.startsWith("image/"),
+                    sizeBytes = copied.length(),
+                )
+            } else {
+                Log.w(TAG, "shared file could not be read: ${first.name}")
+            }
+        }
+    }
+
+    private fun copySharedToAppStorage(ref: com.connor.agentmessenger.data.SharedFileRef): File? {
+        return try {
+            val resolver = getApplication<Application>().contentResolver
+            val dir = File(getApplication<Application>().filesDir, "shared").apply { mkdirs() }
+            val target = File(dir, com.connor.agentmessenger.data.ShareIntents.sanitizeFileName(ref.name))
+            resolver.openInputStream(ref.uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            target
+        } catch (e: Exception) {
+            Log.w(TAG, "copySharedToAppStorage failed: ${e.message}")
+            null
+        }
+    }
+
     private fun displayName(uri: Uri): String? {
         val resolver = getApplication<Application>().contentResolver
         return runCatching {

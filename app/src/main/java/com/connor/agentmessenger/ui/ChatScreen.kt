@@ -141,6 +141,20 @@ fun ChatScreen(
 
     var draft by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
+
+    // A share-sheet delivery parked by MainActivity (cold or warm start):
+    // shared text becomes an editable draft in the composer (never
+    // auto-sent) and shared files stage as the next attachment.
+    val pendingShare = com.connor.agentmessenger.AgentMessengerApplication.pendingShare.value
+    androidx.compose.runtime.LaunchedEffect(pendingShare) {
+        if (pendingShare != null) {
+            pendingShare.text?.takeIf { it.isNotBlank() }?.let { shared ->
+                draft = if (draft.isBlank()) shared else draft + "\n" + shared
+            }
+            if (pendingShare.files.isNotEmpty()) vm.stageSharedFiles(pendingShare.files)
+            com.connor.agentmessenger.AgentMessengerApplication.pendingShare.value = null
+        }
+    }
     var confirmClear by remember { mutableStateOf(false) }
 
     // Presence bookkeeping so reply notifications stay quiet while the
@@ -981,7 +995,8 @@ private fun AttachmentChip(att: StagedAttachment, onRemove: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            (if (att.isImage) "🖼 " else "📎 ") + att.name,
+            (if (att.isImage) "🖼 " else "📎 ") + att.name +
+                (att.sizeBytes?.let { " · " + com.connor.agentmessenger.data.ShareIntents.formatSize(it) } ?: ""),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

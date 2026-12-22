@@ -28,12 +28,33 @@ class MainActivity : ComponentActivity() {
                 AgentMessengerApplication.pendingImportUri.value = it.toString()
             }
         }
+        captureShare(intent)
         setContent {
             val themeMode by com.connor.agentmessenger.data.ChatRepo.settings.themeMode
                 .collectAsState()
             AgentMessengerTheme(themeMode = themeMode) {
                 AgentMessengerApp()
             }
+        }
+    }
+
+    /** Warm start: the activity is singleTask, so a share that arrives
+     *  while the app runs comes here instead of onCreate. It stages the
+     *  same way. */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureShare(intent)
+    }
+
+    /** A share-sheet delivery: parse the intent while its URI grants are
+     *  fresh and park the result for the chat screen to stage. The file
+     *  bytes are copied into app storage by the view model at staging
+     *  time, so the send survives the sharing app going away. */
+    private fun captureShare(intent: android.content.Intent?) {
+        if (intent == null) return
+        com.connor.agentmessenger.data.ShareIntents.extract(intent, contentResolver)?.let {
+            AgentMessengerApplication.pendingShare.value = it
         }
     }
 }
