@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.connor.agentmessenger.data.ChatMessage
@@ -34,12 +35,7 @@ class LinkRenderingTest {
                     messages = msgs.value,
                     sending = false,
                     error = null,
-                    downloads = emptyMap(),
-                    fileMeta = emptyMap(),
                     sendEpoch = 0L,
-                    onDownload = { _, _ -> },
-                    onProbe = {},
-                    onOpenSaved = {},
                 )
             }
         }
@@ -54,6 +50,23 @@ class LinkRenderingTest {
         val ok = nodes[0].config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         assertTrue("layout result available", ok == true && results.isNotEmpty())
         return results[0]
+    }
+
+    /** Every rendered text layout in the thread, from the unmerged
+     * semantics tree (the merged tree only exposes the first paragraph's
+     * layout; each paragraph carries its own in the unmerged tree). */
+    private fun allTextLayouts(): List<TextLayoutResult> {
+        val results = mutableListOf<TextLayoutResult>()
+        fun walk(node: androidx.compose.ui.semantics.SemanticsNode) {
+            val action = runCatching { node.config[SemanticsActions.GetTextLayoutResult] }.getOrNull()
+            if (action != null) {
+                val out = mutableListOf<TextLayoutResult>()
+                if (action.action?.invoke(out) == true) results.addAll(out)
+            }
+            node.children.forEach { walk(it) }
+        }
+        walk(rule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+        return results
     }
 
     private fun urlAnnotations(layout: TextLayoutResult) =
@@ -91,10 +104,16 @@ class LinkRenderingTest {
     fun mixedMessageRendersUrlsBoldAndList() {
         val url = "https://example.com/report.html"
         render("Here is the file:\n\n- First item\n- Second with **bold** text\n\nS2 page: $url")
-        val layout = layoutFor("S2 page")
-        assertTrue(layout.layoutInput.text.text.contains(url))
-        assertTrue("bare URL carries a link target", urlAnnotations(layout).any { it.item == url })
-        assertTrue(layoutFor("First item").layoutInput.text.text.contains("First item"))
-        assertTrue(layoutFor("bold").layoutInput.text.text.contains("bold"))
+        val layouts = allTextLayouts()
+        assertTrue("bare URL text rendered", layouts.any { it.layoutInput.text.text.contains(url) })
+        assertTrue(
+            "bare URL carries a link target",
+            layouts.any { layout ->
+                layout.layoutInput.text.text.contains(url) &&
+                    urlAnnotations(layout).any { it.item == url }
+            },
+        )
+        assertTrue(layouts.any { it.layoutInput.text.text.contains("First item") })
+        assertTrue(layouts.any { it.layoutInput.text.text.contains("bold") })
     }
 }
