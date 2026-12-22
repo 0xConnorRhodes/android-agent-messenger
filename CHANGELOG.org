@@ -1,4 +1,4 @@
-* Theme choice and custom agent name in Settings (v93)
+* Theme choice and custom agent name in Settings (v94)
 
 Settings now has an Appearance section. The theme choice offers Follow
 system, Light, and Dark. Follow system is the default and matches the
