@@ -1,4 +1,23 @@
-* Theme choice and custom agent name in Settings (v94)
+* Links in messages open in the default browser, and code blocks stay verbatim
+
+A link in a message is now just a link. Tapping a bare URL or a
+markdown link label opens it in the device default browser. The app
+no longer turns a URL in message text into a file card, no longer
+loads image URLs inline, and never probes or downloads a URL it finds
+in message text. If opening the browser fails, the app shows the raw
+system error. Real attachments sent as attachments are unchanged.
+
+Reply text is preserved exactly as received. Nothing is trimmed or
+pulled out of the text before rendering, which is what used to mangle
+messages: the old segmenting code extracted URLs wherever they
+appeared, including inside code blocks, and replaced them with cards.
+
+A fenced code block renders verbatim in monospace, with a Copy button.
+Long-pressing the block copies the raw code. Long-pressing any
+assistant message copies the whole raw message text, so a URL can
+always be lifted out by hand.
+
+* Theme choice and custom agent name in Settings
 
 Settings now has an Appearance section. The theme choice offers Follow
 system, Light, and Dark. Follow system is the default and matches the

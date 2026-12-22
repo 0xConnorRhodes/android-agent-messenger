@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.connor.agentmessenger.data.ChatMessage
 import org.junit.Rule
@@ -23,8 +25,8 @@ import org.robolectric.annotation.Config
  * The chat thread's scroll behavior, rendered and driven under Robolectric:
  * open at the bottom, follow arrivals while pinned, never yank a reader of
  * history (chip instead), sending always returns to the bottom, a very long
- * last message lands at its END, and a JSON attachment renders as a
- * visible file card.
+ * last message lands at its END, a URL in a reply renders as a tappable
+ * browser link (never a file card), and a code block copies raw.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
@@ -40,7 +42,6 @@ class ChatThreadUiTest {
     private val messages = mutableStateOf(history(40))
     private val sending = mutableStateOf(false)
     private val sendEpoch = mutableStateOf(0L)
-    private var lastDownloadRequest: Pair<String, String>? = null
 
     private fun setContent(messagesState: MutableState<List<ChatMessage>> = messages) {
         rule.setContent {
@@ -49,12 +50,7 @@ class ChatThreadUiTest {
                     messages = messagesState.value,
                     sending = sending.value,
                     error = null,
-                    downloads = emptyMap(),
-                    fileMeta = emptyMap(),
                     sendEpoch = sendEpoch.value,
-                    onDownload = { url, name -> lastDownloadRequest = url to name },
-                    onProbe = {},
-                    onOpenSaved = {},
                 )
             }
         }
@@ -140,22 +136,59 @@ class ChatThreadUiTest {
     }
 
     @Test
-    fun jsonAttachmentRendersAsAVisibleFileCard() {
+    fun zipUrlRendersAsVisibleLinkNotFileCard() {
         val url =
-            "https://files.example.com/fixtures/attach-0001.deadbeef00112233445566778899aabb.json"
+            "https://files.example.com/import/settings-import-261221.zip?key=abc"
         setContent()
-        messages.value = messages.value + msg("r41", "assistant", "Attaching the file you asked for:\n\n$url")
+        messages.value = messages.value + msg("r41", "assistant", url)
         rule.waitForIdle()
-        rule.onNodeWithText("Tap to download").assertIsDisplayed()
-        rule.onNodeWithText("application/json", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("attach-0001", substring = true).assertIsDisplayed()
-        // Tapping the card requests the download with the card's filename.
-        rule.onAllNodesWithText("Tap to download")[0].performClick()
+        // No file card and no in-app download offer: the URL itself is the link.
+        rule.onAllNodesWithText("Tap to download").assertCountEquals(0)
+        val node = rule.onNodeWithText(url, substring = true)
+        node.assertIsDisplayed()
+        // The rendered text carries the URL as a link annotation (the tap
+        // target the Markdown renderer opens through the UriHandler). The
+        // library's tap gesture itself does not fire under Robolectric
+        // (verified with a bare Markdown probe: no intent, no toast), so
+        // the tap-to-browser behavior is verified on the AVD instead; the
+        // intent it fires is covered by LinkIntentTest.
+        val texts = node.fetchSemanticsNode().config[
+            androidx.compose.ui.semantics.SemanticsProperties.Text]
+        val anns = texts.flatMap { t ->
+            t.getStringAnnotations(0, t.text.length).map { it.item }
+        }
+        check(url in anns) { "no link annotation for $url in $anns" }
+    }
+
+    @Test
+    fun longPressOnMessageCopiesTheRawText() {
+        val raw = "S2 page: https://files.example.com/import/x.zip?key=abc and more"
+        setContent()
+        messages.value = messages.value + msg("r41", "assistant", raw)
         rule.waitForIdle()
-        val request = lastDownloadRequest
-        checkNotNull(request) { "tap on the file card did not request a download" }
-        check(request.first == url) { "wrong url requested: ${request.first}" }
-        check(request.second.endsWith(".json")) { "wrong name requested: ${request.second}" }
+        rule.onNodeWithText("S2 page", substring = true).performTouchInput { longClick() }
+        rule.waitForIdle()
+        val clipboard = androidx.test.core.app.ApplicationProvider
+            .getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        check(copied == raw) { "clipboard holds $copied, expected the raw message" }
+    }
+
+    @Test
+    fun codeBlockCopyCopiesTheRawCode() {
+        val raw = "val url = \"https://x.com/a.zip\"\nprintln(url)"
+        setContent()
+        messages.value = messages.value + msg("r41", "assistant", "Example:\n\n```kotlin\n$raw\n```")
+        rule.waitForIdle()
+        rule.onNodeWithText("val url", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Copy").performClick()
+        rule.waitForIdle()
+        val clipboard = androidx.test.core.app.ApplicationProvider
+            .getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        check(copied == raw) { "clipboard holds $copied, expected the raw code" }
     }
 
     @Test
