@@ -1,4 +1,4 @@
-* Share sheet target: files and text shared from other apps (v98)
+* Share sheet target: files and text shared from other apps (v99)
 
 Agent Messenger now appears in Android's share sheet. Sharing a file
 from another app (any type, including JSON and text files) opens the
