@@ -5,6 +5,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.connor.agentmessenger.data.ChatRepo
+import com.connor.agentmessenger.data.Tls
 import com.connor.agentmessenger.notifications.AppVisibility
 import com.connor.agentmessenger.notifications.ReplyNotifier
 
@@ -24,6 +25,10 @@ class AgentMessengerApplication : Application() {
     }
     override fun onCreate() {
         super.onCreate()
+        // Conscrypt + bundled CA roots before anything in the process can
+        // open a connection: Android 7 cannot TLS to the server without
+        // them (see data/Tls.kt).
+        Tls.install(this)
         // Keep startup light: one store read, one notification channel, one
         // lifecycle observer. No heavy init on this 4 GB tablet.
         ChatRepo.init(this)

@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 object ConnectionTest {
 
     private val httpClient = OkHttpClient.Builder()
+        .also(Tls::configure)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

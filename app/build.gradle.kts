@@ -115,6 +115,16 @@ dependencies {
     // Desugared java.time for the API 24/25 minSdk floor.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
+    // Conscrypt ships Android native code: on the JVM it would shadow
+    // Robolectric's bundled JVM conscrypt and every unit test fails to
+    // load a JNI lib that does not exist there. Unit tests never exercise
+    // the provider (the API 29+ gate in Tls.install keeps Robolectric's
+    // emulated API 35 away from it), so keep it off the test classpath.
+    configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }
+        .configureEach {
+            exclude(group = "org.conscrypt", module = "conscrypt-android")
+        }
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
 
@@ -130,6 +140,12 @@ dependencies {
 
     // HTTP client (REST + manual SSE parsing over the response stream).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Modern TLS implementation for the API 24 floor: Android 7's platform
+    // TLS stack cannot negotiate current ECDSA server certificates. The
+    // provider is installed at app startup and paired with the bundled CA
+    // roots; see data/Tls.kt and docs/bundled-tls-roots.md.
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

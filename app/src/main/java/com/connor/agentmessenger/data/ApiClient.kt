@@ -35,6 +35,7 @@ class ApiClient(
     private val token: String,
 ) {
     private val http = OkHttpClient.Builder()
+        .also(Tls::configure)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)

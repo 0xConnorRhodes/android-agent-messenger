@@ -1,3 +1,14 @@
+* Bundled TLS stack restores connections on Android 7
+
+The app now ships its own TLS stack for Android versions below 10: the
+Conscrypt security provider and a bundled copy of the Mozilla root
+certificate set, used for every HTTPS connection the app makes. The
+platform TLS stack on Android 7 cannot complete the handshake with the
+server's current certificate, and its root store is missing current
+roots, so the app showed unreachable on Android 7 devices with no
+request reaching the server. Connections work again there. On Android
+10 and newer the platform TLS stack is used exactly as before.
+
 * Share sheet target: files and text shared from other apps (v99)
 
 Agent Messenger now appears in Android's share sheet. Sharing a file
