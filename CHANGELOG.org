@@ -1,4 +1,4 @@
-* Bundled TLS stack restores connections on Android 7
+* Bundled TLS stack restores connections on Android 7 (v100)
 
 The app now ships its own TLS stack for Android versions below 10: the
 Conscrypt security provider and a bundled copy of the Mozilla root
